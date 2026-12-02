@@ -1,0 +1,59 @@
+<Project>
+	<PropertyGroup>
+		<TempoTargetFramework Condition="'$(TempoTargetFramework)'==''">net11.0</TempoTargetFramework>
+		<TargetFramework>$(TempoTargetFramework)</TargetFramework>
+		<LangVersion>preview</LangVersion>
+		<Version>0.1.0</Version>
+		<TempoDev Condition="'$(TempoDev)'==''">true</TempoDev>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<Platforms>x64</Platforms>
+		<Platform Condition="'$(Platform)'=='' or '$(Platform)'=='AnyCPU' or '$(Platform)'=='Any CPU'">x64</Platform>
+		<PlatformTarget>x64</PlatformTarget>
+		<AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
+		<Configurations>Debug;Release</Configurations>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+		<EnableWindowsTargeting>true</EnableWindowsTargeting>
+		<InvariantGlobalization>true</InvariantGlobalization>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+		<WarningsAsErrors>nullable;CS8600;CS8602;CS8603;CS8604;CS8618</WarningsAsErrors>
+		<AnalysisLevel>latest</AnalysisLevel>
+		<EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+		<GenerateDocumentationFile>false</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CA1416</NoWarn>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<ServerGarbageCollection>false</ServerGarbageCollection>
+		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+		<RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+	</ItemGroup>
+
+	<PropertyGroup Condition="'$(Configuration)'=='Release'">
+		<Optimize>true</Optimize>
+		<DebugType>portable</DebugType>
+		<TieredPGO>true</TieredPGO>
+		<UseSystemResourceKeys>true</UseSystemResourceKeys>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)'=='Debug'">
+		<DefineConstants>$(DefineConstants);TEMPO_DEBUG</DefineConstants>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<TempoArtifacts Condition="'$(TempoArtifacts)'==''">artifacts</TempoArtifacts>
+		<BaseOutputPath>$(MSBuildThisFileDirectory)$(TempoArtifacts)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+		<BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)$(TempoArtifacts)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+	</PropertyGroup>
+</Project>

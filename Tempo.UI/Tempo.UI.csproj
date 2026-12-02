@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Tempo.UI</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Tempo.UI.Controls\Tempo.UI.Controls.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Vortice.Win32" />
+	</ItemGroup>
+</Project>

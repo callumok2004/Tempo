@@ -1,0 +1,43 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+using Tempo.Common.Spotify;
+
+namespace Tempo.Protocol.Pathfinder;
+
+public sealed class PathfinderClient(ISession session) : IDisposable
+{
+	private const string Endpoint = "https://api-partner.spotify.com/pathfinder/v1/query";
+
+	private readonly HttpClient _http = new();
+	private QueryHashes? _hashes;
+
+	private QueryHashes Hashes => _hashes ??= new QueryHashes(_http);
+
+	public async Task<JsonDocument> QueryAsync(string operation, string variables, CancellationToken cancellation) {
+		for (int attempt = 0; ; attempt++) {
+			string hash = await Hashes.GetAsync(operation, cancellation);
+			string extensions = $"{{\"persistedQuery\":{{\"version\":1,\"sha256Hash\":\"{hash}\"}}}}";
+			string url = $"{Endpoint}?operationName={operation}&variables={Uri.EscapeDataString(variables)}&extensions={Uri.EscapeDataString(extensions)}";
+
+			using HttpRequestMessage request = new(HttpMethod.Get, url);
+			request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await session.GetAccessTokenAsync(cancellation));
+			request.Headers.Add("app-platform", "WebPlayer");
+
+			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+
+			if (attempt == 0 && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound) {
+				await Hashes.RefreshAsync(cancellation);
+				continue;
+			}
+
+			response.EnsureSuccessStatusCode();
+
+			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
+			return await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+		}
+	}
+
+	public void Dispose() => _http.Dispose();
+}

@@ -1,0 +1,243 @@
+using Tempo.Common.Render;
+using Tempo.Common.UI;
+using Tempo.Core.Native;
+using Tempo.Theming;
+
+namespace Tempo.UI.Controls;
+
+public delegate void ListRowPainter(IPainter painter, int index, float left, float top, float width, float height, bool selected);
+
+public sealed class ListPanel : Panel
+{
+	private int _count;
+	private int _selected;
+	private int _hover = -1;
+	private int _first;
+	private int _pressed = -1;
+
+	public float RowHeight { get; init; } = 22f;
+
+	public ListRowPainter? RowPainter { get; set; }
+
+	public Action<int>? Activated { get; set; }
+
+	public Action<int>? DoubleActivated { get; set; }
+
+	public override bool OnMouseDoublePressed(MouseButton button, float x, float y) {
+		if (button != MouseButton.Left) return true;
+
+		OnMousePressed(button, x, y);
+
+		int row = RowAt(y);
+
+		if (row >= 0 && button == MouseButton.Left) DoubleActivated?.Invoke(row);
+
+		return true;
+	}
+
+	public override bool OnMouseTriplePressed(MouseButton button, float x, float y) => button != MouseButton.Left || OnMousePressed(button, x, y);
+
+	public Action<int>? Hovered { get; set; }
+
+	public int Selected => _selected;
+
+	public int Count => _count;
+
+	public int PaddingRows { get; init; }
+
+	public int VisibleRows => Math.Max(1, (int)(Tall / (RowHeight * Scale)));
+
+	private int PaintedRows => Math.Max(1, (int)MathF.Ceiling(Tall / (RowHeight * Scale)));
+
+	private int MaxFirst => Math.Max(0, _count + PaddingRows - VisibleRows);
+
+	public void SetCount(int count) {
+		_count = count;
+		_selected = _selected < 0 ? -1 : Math.Clamp(_selected, 0, Math.Max(0, count - 1));
+		_first = Math.Clamp(_first, 0, MaxFirst);
+		_hover = -1;
+		Repaint();
+	}
+
+	public void Select(int index, bool reveal = true) {
+		if (_count == 0) return;
+
+		_selected = Math.Clamp(index, 0, _count - 1);
+
+		if (!reveal || Tall <= 0f) {
+			Repaint();
+			return;
+		}
+
+		if (_selected < _first) _first = _selected;
+		else if (_selected >= _first + VisibleRows) _first = _selected - VisibleRows + 1;
+
+		Repaint();
+	}
+
+	private int _pendingReveal = -1;
+
+	public override void OnSizeChanged(float wide, float tall) {
+		if (_pendingReveal >= 0 && tall > 0f) {
+			int row = _pendingReveal;
+			_pendingReveal = -1;
+			RevealCentered(row);
+			return;
+		}
+
+		_first = Math.Clamp(_first, 0, MaxFirst);
+	}
+
+	public void RevealCentered(int row) {
+		if (row < 0 || row >= _count) return;
+
+		if (Tall <= 0f) {
+			_pendingReveal = row;
+			return;
+		}
+
+		if (row < _first || row >= _first + PaintedRows) _first = row - (VisibleRows / 2);
+		else if (row >= _first + VisibleRows) _first = row - VisibleRows + 1;
+
+		_first = Math.Clamp(_first, 0, MaxFirst);
+		Repaint();
+	}
+
+	public void ClearSelection() {
+		if (_selected < 0) return;
+
+		_selected = -1;
+		Repaint();
+	}
+
+	public bool Navigate(uint key) {
+		switch (key) {
+			case VirtualKey.Up:
+				Select(_count == 0 ? 0 : (_selected - 1 + _count) % _count);
+				return true;
+
+			case VirtualKey.Down:
+				Select(_count == 0 ? 0 : (_selected + 1) % _count);
+				return true;
+
+			case VirtualKey.PageUp:
+				Select(_selected - VisibleRows);
+				return true;
+
+			case VirtualKey.PageDown:
+				Select(_selected + VisibleRows);
+				return true;
+
+			case VirtualKey.Return when _count > 0:
+				Activated?.Invoke(_selected);
+				return true;
+		}
+
+		return false;
+	}
+
+	private int RowAt(float y) {
+		int row = _first + (int)(y / (RowHeight * Scale));
+		return row >= 0 && row < _count ? row : -1;
+	}
+
+	public override void OnCursorMoved(float x, float y) {
+		int row = RowAt(y);
+
+		if (row == _hover) return;
+
+		RepaintRow(_hover);
+		_hover = row;
+		RepaintRow(_hover);
+		Hovered?.Invoke(row);
+	}
+
+	public override void OnCursorExited() {
+		RepaintRow(_hover);
+		_hover = -1;
+		Hovered?.Invoke(-1);
+	}
+
+	public Action<int, float, float>? ContextRequested { get; set; }
+
+	public float RowTop(int row) => (row - _first) * RowHeight * Scale;
+
+	public void Reveal(int row) {
+		if (row < _first) _first = row;
+		else if (row >= _first + VisibleRows) _first = row - VisibleRows + 1;
+
+		_first = Math.Clamp(_first, 0, MaxFirst);
+		Repaint();
+	}
+
+	public override bool OnMousePressed(MouseButton button, float x, float y) {
+		if (button == MouseButton.Right) {
+			int row = RowAt(y);
+
+			if (row >= 0) Select(row, reveal: false);
+
+			_pressed = -1;
+			ContextRequested?.Invoke(row, x, y);
+			return true;
+		}
+
+		_pressed = RowAt(y);
+
+		if (_pressed >= 0) Select(_pressed, reveal: false);
+
+		return true;
+	}
+
+	public override bool OnMouseReleased(MouseButton button, float x, float y) {
+		if (button == MouseButton.Right) return true;
+
+		int row = RowAt(y);
+
+		if (row >= 0 && row == _pressed) Activated?.Invoke(row);
+
+		_pressed = -1;
+		return true;
+	}
+
+	public override bool OnMouseWheeled(int delta, float x, float y) {
+		int previous = _first;
+		_first = Math.Clamp(_first - (delta / 120 * 3), 0, MaxFirst);
+
+		if (_first != previous) Repaint();
+
+		return true;
+	}
+
+	private void RepaintRow(int row) {
+		if (row < _first || row >= _first + PaintedRows) return;
+
+		float height = RowHeight * Scale;
+		Repaint(0f, (row - _first) * height, Wide, height);
+	}
+
+	public override void Paint(IPainter painter) {
+		if (RowPainter is not { } paintRow) return;
+
+		float scale = Scale;
+		float height = RowHeight * scale;
+		float inset = Metrics.Space4 * scale;
+		int last = Math.Min(_count, _first + PaintedRows);
+
+		painter.PushClip(ScreenX, ScreenY, Wide, Tall);
+
+		for (int row = _first; row < last; row++) {
+			float top = ScreenY + ((row - _first) * height);
+
+			if (!painter.NeedsPaint(ScreenX, top, Wide, height)) continue;
+
+			bool selected = row == _selected;
+
+			if (selected) painter.FillRoundedRectangle(ScreenX + inset, top, Wide - (inset * 2f), height, Metrics.RadiusSmall * scale, Theme.ListActiveSelectionBackground);
+			else if (row == _hover) painter.FillRoundedRectangle(ScreenX + inset, top, Wide - (inset * 2f), height, Metrics.RadiusSmall * scale, Theme.ListHoverBackground);
+
+			paintRow(painter, row, ScreenX, top, Wide, height, selected);
+		}
+
+		painter.PopClip();
+	}
+}

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Tempo.Shell</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Tempo.Common\Tempo.Common.csproj" />
+		<ProjectReference Include="..\Tempo.UI.Controls\Tempo.UI.Controls.csproj" />
+	</ItemGroup>
+</Project>

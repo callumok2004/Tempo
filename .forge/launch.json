@@ -1,0 +1,32 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Tempo",
+			"type": "coreclr",
+			"request": "launch",
+			"preLaunchTask": "build",
+			"program": "${workspaceFolder}/artifacts/bin/Tempo.Launcher/Debug/net11.0/Tempo.exe",
+			"args": [],
+			"cwd": "${workspaceFolder}",
+			"console": "internalConsole",
+			"stopAtEntry": false
+		},
+		{
+			"name": "Tempo (Release)",
+			"type": "coreclr",
+			"request": "launch",
+			"preLaunchTask": "build (release)",
+			"program": "${workspaceFolder}/artifacts/bin/Tempo.Launcher/Release/net11.0/Tempo.exe",
+			"args": [],
+			"cwd": "${workspaceFolder}",
+			"console": "internalConsole",
+			"stopAtEntry": false
+		},
+		{
+			"name": "Attach",
+			"type": "coreclr",
+			"request": "attach"
+		}
+	]
+}

@@ -1,0 +1,19 @@
+namespace Tempo.Common.Render;
+
+public interface IRenderSystem
+{
+	void Init(nint window, int width, int height, float dpi, string[] uiFamily, float uiSize, float scale);
+	void Shutdown();
+
+	IRenderDevice GetDevice();
+	IFontSet GetFonts();
+	IPainter GetPainter();
+
+	IVectorIcon? LoadIcon(string name);
+
+	IImage? DecodeImage(byte[] data, int maxSize);
+	void ReleaseImage(IImage image);
+
+	IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation);
+	Theming.Color? ExtractSeedColor(byte[] data);
+}

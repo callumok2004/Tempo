@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/1. Foundation/">
+    <Project Path="Tempo.Common/Tempo.Common.csproj" />
+    <Project Path="Tempo.Core/Tempo.Core.csproj" />
+  </Folder>
+  <Folder Name="/2. Presentation/">
+    <Project Path="Tempo.Render/Tempo.Render.csproj" />
+    <Project Path="Tempo.Theming/Tempo.Theming.csproj" />
+    <Project Path="Tempo.UI/Tempo.UI.csproj" />
+    <Project Path="Tempo.UI.Controls/Tempo.UI.Controls.csproj" />
+  </Folder>
+  <Folder Name="/3. Application/">
+    <Project Path="Tempo.Player/Tempo.Player.csproj" />
+    <Project Path="Tempo.Protocol/Tempo.Protocol.csproj" />
+    <Project Path="Tempo.Shell/Tempo.Shell.csproj" />
+  </Folder>
+  <Folder Name="/4. Executables/">
+    <Project Path="Tempo.Launcher/Tempo.Launcher.csproj" />
+  </Folder>
+</Solution>

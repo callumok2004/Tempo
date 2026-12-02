@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<RootNamespace>Tempo.Launcher</RootNamespace>
+		<AssemblyName>Tempo</AssemblyName>
+		<ApplicationManifest>app.manifest</ApplicationManifest>
+		<ApplicationIcon>..\installer\assets\tempo.ico</ApplicationIcon>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(PublishAot)'!='true'">
+		<PublishReadyToRun>true</PublishReadyToRun>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(PublishAot)'=='true'">
+		<StackTraceSupport>false</StackTraceSupport>
+		<IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+		<IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Tempo.Common\Tempo.Common.csproj" />
+		<ProjectReference Include="..\Tempo.Render\Tempo.Render.csproj" />
+		<ProjectReference Include="..\Tempo.UI\Tempo.UI.csproj" />
+		<ProjectReference Include="..\Tempo.Player\Tempo.Player.csproj" />
+		<ProjectReference Include="..\Tempo.Protocol\Tempo.Protocol.csproj" />
+		<ProjectReference Include="..\Tempo.Shell\Tempo.Shell.csproj" />
+	</ItemGroup>
+</Project>

@@ -1,0 +1,54 @@
+using Tempo.Common.Render;
+using Tempo.Theming;
+
+namespace Tempo.Render;
+
+public sealed class RenderSystem : IRenderSystem
+{
+	private RenderDevice? _device;
+	private FontSet? _fonts;
+	private Painter? _painter;
+	private readonly Dictionary<string, VectorIcon?> _icons = [];
+
+	public void Init(nint window, int width, int height, float dpi, string[] uiFamily, float uiSize, float scale) {
+		_device = new RenderDevice(window, width, height, dpi);
+		_fonts = new FontSet(_device.DWriteFactory, uiFamily, uiSize, Metrics.FontSizeLabel, Path.Combine(AppContext.BaseDirectory, "Assets", "codicon.ttf"), scale);
+		_painter = new Painter(_device, _fonts);
+	}
+
+	public void Shutdown() {
+		foreach (VectorIcon? icon in _icons.Values) icon?.Dispose();
+
+		_icons.Clear();
+		_painter?.Dispose();
+		_fonts?.Dispose();
+		_device?.Dispose();
+		_painter = null;
+		_fonts = null;
+		_device = null;
+	}
+
+	public IRenderDevice GetDevice() => _device ?? throw new InvalidOperationException("Render system is not initialised.");
+
+	public IFontSet GetFonts() => _fonts ?? throw new InvalidOperationException("Render system is not initialised.");
+
+	public IPainter GetPainter() => _painter ?? throw new InvalidOperationException("Render system is not initialised.");
+
+	public IImage? DecodeImage(byte[] data, int maxSize) => _device is null ? null : Image.Decode(_device, data, maxSize);
+
+	public void ReleaseImage(IImage image) => (image as IDisposable)?.Dispose();
+
+	public IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation) => _device is null ? null : Backdrop.Create(_device, (Image)cover, width, height, blur, brightness, saturation);
+
+	public Color? ExtractSeedColor(byte[] data) => Backdrop.ExtractSeed(data);
+
+	public IVectorIcon? LoadIcon(string name) {
+		if (_icons.TryGetValue(name, out VectorIcon? icon)) return icon;
+
+		if (_device is null) return null;
+
+		icon = VectorIcon.Load(_device.Factory, Path.Combine(AppContext.BaseDirectory, "Assets", "icons", name + ".svg"));
+		_icons[name] = icon;
+		return icon;
+	}
+}

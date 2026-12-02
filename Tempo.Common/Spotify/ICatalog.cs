@@ -1,0 +1,13 @@
+namespace Tempo.Common.Spotify;
+
+public sealed record TrackSummary(string Uri, string Name, string Artists, string Album, TimeSpan Duration, string? ImageUrl);
+
+public interface ICatalog
+{
+	Task<TrackSummary[]> SearchTracksAsync(string query, CancellationToken cancellation);
+	Task<NowPlayingInfo> GetNowPlayingAsync(string trackUri, string artistUri, CancellationToken cancellation);
+	Task<Entity[]> SuggestAsync(string query, CancellationToken cancellation);
+	Task<SearchResults> SearchAsync(string query, CancellationToken cancellation);
+	Task<Collection> GetCollectionAsync(string uri, int offset, int limit, CancellationToken cancellation);
+	Task<LibraryPage> GetLibraryAsync(string[] filters, string? sortOrder, int offset, int limit, CancellationToken cancellation);
+}

@@ -1,0 +1,107 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "build",
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"build",
+				"${workspaceFolder}/Tempo.slnx",
+				"-c",
+				"Debug",
+				"-v",
+				"minimal",
+				"/consoleloggerparameters:NoSummary"
+			],
+			"problemMatcher": "$msCompile",
+			"presentation": {
+				"reveal": "silent",
+				"clear": true
+			}
+		},
+		{
+			"label": "build (release)",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"build",
+				"${workspaceFolder}/Tempo.slnx",
+				"-c",
+				"Release",
+				"-v",
+				"minimal",
+				"/consoleloggerparameters:NoSummary"
+			],
+			"problemMatcher": "$msCompile",
+			"presentation": {
+				"reveal": "silent",
+				"clear": true
+			}
+		},
+		{
+			"label": "rebuild",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"build",
+				"${workspaceFolder}/Tempo.slnx",
+				"-c",
+				"Debug",
+				"--no-incremental",
+				"-v",
+				"minimal"
+			],
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "clean",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"clean",
+				"${workspaceFolder}/Tempo.slnx"
+			],
+			"problemMatcher": []
+		},
+		{
+			"label": "run",
+			"dependsOn": "build",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"run",
+				"-c",
+				"Debug",
+				"--project",
+				"${workspaceFolder}/Tempo.Launcher/Tempo.Launcher.csproj"
+			],
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "publish (aot)",
+			"detail": "Native AOT publish of Tempo.Launcher - this is the build that has to hit the startup budget.",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"publish",
+				"${workspaceFolder}/Tempo.Launcher/Tempo.Launcher.csproj",
+				"-c",
+				"Release",
+				"-r",
+				"win-x64",
+				"-p:PublishAot=true",
+				"-o",
+				"${workspaceFolder}/artifacts/publish"
+			],
+			"problemMatcher": "$msCompile",
+			"presentation": {
+				"reveal": "always"
+			}
+		}
+	]
+}

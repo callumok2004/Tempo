@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Tempo.Player</RootNamespace>
+		<SoloistDirectory>$(MSBuildThisFileDirectory)..\third-party\soloist\</SoloistDirectory>
+		<SoloistExecutable>$(SoloistDirectory)soloist.exe</SoloistExecutable>
+		<SoloistMaxAgeDays>30</SoloistMaxAgeDays>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Tempo.Common\Tempo.Common.csproj" />
+	</ItemGroup>
+
+	<Target Name="AcquireSoloist" BeforeTargets="BeforeBuild">
+		<MakeDir Directories="$(SoloistDirectory)" />
+		<Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='Stop'; $exe='$(SoloistExecutable)'; if ((Test-Path $exe) -and ((Get-Date) - (Get-Item $exe).LastWriteTime).TotalDays -lt $(SoloistMaxAgeDays)) { exit 0 }; Write-Host 'Downloading Spotify Soloist...'; $zip=Join-Path $env:TEMP 'tempo-soloist.zip'; Invoke-WebRequest -Uri 'https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip' -OutFile $zip; Expand-Archive -Path $zip -DestinationPath '$(SoloistDirectory)' -Force; (Get-Item $exe).LastWriteTime = Get-Date; Remove-Item $zip&quot;" />
+	</Target>
+
+	<ItemGroup>
+		<Content Include="$(SoloistExecutable)" CopyToOutputDirectory="PreserveNewest" Link="Soloist\soloist.exe" Visible="false" />
+	</ItemGroup>
+</Project>
