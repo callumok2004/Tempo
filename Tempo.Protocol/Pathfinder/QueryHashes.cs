@@ -10,7 +10,7 @@ public sealed partial class QueryHashes(HttpClient http)
 	private const string WebPlayer = "https://open.spotify.com/";
 	private const string BuildRoot = "https://open.spotifycdn.com/cdn/build/web-player/";
 	private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
-	private static readonly string[] Chunks = ["xpui-routes-search", "xpui-routes-playlist", "xpui-routes-artist", "xpui-routes-album"];
+	private static readonly string[] Chunks = ["xpui-routes-search", "xpui-routes-playlist", "xpui-routes-artist", "xpui-routes-album", "xpui-routes-profile"];
 
 	private static string CachePath => Path.Combine(UserData.Directory, "pathfinder.json");
 

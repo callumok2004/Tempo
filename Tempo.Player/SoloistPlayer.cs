@@ -13,7 +13,7 @@ namespace Tempo.Player;
 
 public sealed class SoloistPlayer : IPlayer, IDisposable
 {
-	private const string DeviceName = "Tempo";
+	private const string DeviceName = IConnect.LocalDeviceName;
 	private const int ExpiredExitCode = 10;
 
 	private static string Executable => Path.Combine(AppContext.BaseDirectory, "Soloist", "soloist.exe");
@@ -26,6 +26,13 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private readonly Lock _gate = new();
 	private readonly SemaphoreSlim _sendLock = new(1, 1);
 	private readonly CancellationTokenSource _lifetime = new();
+	private readonly IContent _content;
+	private readonly IConnect _connect;
+
+	public SoloistPlayer(IContent content, IConnect connect) {
+		_content = content;
+		_connect = connect;
+	}
 
 	private Process? _process;
 	private ClientWebSocket? _socket;
@@ -97,19 +104,95 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	public void Play(string uri) => _ = PlayAsync(uri);
 
+	private const int RefillThreshold = 10;
+
+	private string? _autoplayContext;
+	private List<string> _autoplayTracks = [];
+	private int _refilling;
+
+	private void RefillAutoplay() {
+		if (_autoplayContext is null || _context != _autoplayContext || _upcoming.Length >= RefillThreshold || _track is null) return;
+
+		if (Interlocked.Exchange(ref _refilling, 1) == 1) return;
+
+		string context = _autoplayContext;
+		string seed = _track.Uri;
+
+		_ = Task.Run(async () => {
+			try {
+				string[] more = await _content.GetAutoplayAsync(context, seed, _lifetime.Token);
+				HashSet<string> known = [.. _autoplayTracks];
+				List<string> tracks = [.. _autoplayTracks, .. more.Where(known.Add)];
+
+				if (tracks.Count == _autoplayTracks.Count) return;
+
+				if (await _connect.ExtendAsync(DeviceName, context, tracks, _lifetime.Token)) {
+					_autoplayTracks = tracks;
+					Log.Write($"Soloist: autoplay extended to {tracks.Count} tracks");
+					await SendAsync("get_queue", writer => writer.WriteNumber("limit", 0));
+				}
+			}
+			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException) {
+				Log.Write($"Soloist: autoplay refill failed: {exception.Message}");
+			}
+			finally {
+				Volatile.Write(ref _refilling, 0);
+			}
+		});
+	}
+
 	private async Task PlayAsync(string uri) {
 		_error = null;
+		_autoplayContext = null;
+
+		if (uri.StartsWith("spotify:track:", StringComparison.Ordinal)) {
+			string[] autoplay = [];
+
+			try {
+				autoplay = await _content.GetAutoplayAsync(uri, uri, _lifetime.Token);
+				Log.Write($"Soloist: autoplay returned {autoplay.Length} tracks");
+			}
+			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException) {
+				Log.Write($"Soloist: autoplay failed: {exception.Message}");
+			}
+
+			if (autoplay.Length > 0) {
+				_autoplayContext = uri;
+				_autoplayTracks = [uri, .. autoplay];
+				await PlayContextAsync(uri, uri, _autoplayTracks);
+				return;
+			}
+		}
 
 		if (!_active) await SendAsync("activate", null);
 
 		await SendAsync("play", writer => writer.WriteString("uri", uri));
 	}
 
-	public void TogglePause() => _ = SendAsync(_state == PlaybackState.Playing ? "pause" : "play", null);
+	public void TogglePause() {
+		if (Redirect(_state == PlaybackState.Playing ? "pause" : "resume", null)) return;
 
-	public void Next() => _ = SendAsync("skip_next", null);
+		_ = SendAsync(_state == PlaybackState.Playing ? "pause" : "play", null);
+	}
 
-	public void Previous() => _ = SendAsync("skip_prev", null);
+	public void Next() {
+		if (Redirect("skip_next", null)) return;
+
+		_ = SendAsync("skip_next", null);
+	}
+
+	public void Previous() {
+		if (Redirect("skip_prev", null)) return;
+
+		_ = SendAsync("skip_prev", null);
+	}
+
+	private bool Redirect(string endpoint, Action<System.Text.Json.Utf8JsonWriter>? fields) {
+		if (_connect.Jam.Session is not { RedirectCommands: true }) return false;
+
+		_ = _connect.SendJamCommandAsync(endpoint, fields, _lifetime.Token);
+		return true;
+	}
 
 	public void Stop() => _ = SendAsync("pause", null);
 
@@ -117,6 +200,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		long milliseconds = (long)position.TotalMilliseconds;
 		_anchorPosition = milliseconds;
 		_anchorTimestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+		if (Redirect("seek_to", writer => writer.WriteNumber("value", milliseconds))) return;
+
 		_ = SendAsync("seek", writer => writer.WriteNumber("position_ms", milliseconds));
 	}
 
@@ -129,6 +214,21 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		Notify();
 	}
 
+	public bool HasKey() => File.Exists(KeyPath);
+
+	public void SetKey(string key) {
+		Directory.CreateDirectory(Path.GetDirectoryName(KeyPath)!);
+		if (DataProtection.Protect(Encoding.UTF8.GetBytes(key.Trim())) is not { } encrypted) {
+			SetSetup("Couldn't encrypt the Soloist key on this PC.");
+			return;
+		}
+
+		File.WriteAllBytes(KeyPath, encrypted);
+
+		if (_process is { HasExited: false }) Restart();
+		else EnsureStarted();
+	}
+
 	private void EnsureStarted() {
 		lock (_gate) _startup ??= Task.Run(() => RunAsync(_lifetime.Token));
 	}
@@ -136,7 +236,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private async Task RunAsync(CancellationToken cancellation) {
 		while (!cancellation.IsCancellationRequested) {
 			try {
-				string key = LoadKey() ?? throw new SetupException("Add your Soloist key from developer.spotify.com/dashboard/soloist.");
+				string key = LoadKey() ?? throw new SetupException("Playback needs a Soloist key. Add it in Settings.");
 
 				if (!File.Exists(Executable)) throw new SetupException("Soloist is missing from the build output.");
 
@@ -159,6 +259,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 			}
 			catch (SetupException exception) {
 				SetSetup(exception.Message);
+				lock (_gate) _startup = null;
 				return;
 			}
 			catch (Exception exception) {
@@ -457,7 +558,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				break;
 			case "queue_changed":
 				_previous = Entries(root, "previous");
-				_upcoming = Entries(root, "upcoming");
+				TrackInfo[] upcoming = Entries(root, "upcoming");
+
+				if (!IsTruncated(upcoming, _upcoming)) _upcoming = upcoming;
+
+				RefillAutoplay();
 				break;
 			case "context_changed":
 				ApplyContext(root);
@@ -533,7 +638,15 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	public void PlayQueued(string uri) => Play(uri);
 
-	public void AddToQueue(string uri) => _ = SendAsync("add_to_queue", writer => writer.WriteString("uri", uri));
+	public void AddToQueue(string uri) {
+		if (Redirect("add_to_queue", writer => {
+			writer.WriteStartObject("track");
+			writer.WriteString("uri", uri);
+			writer.WriteEndObject();
+		})) return;
+
+		_ = SendAsync("add_to_queue", writer => writer.WriteString("uri", uri));
+	}
 
 	private static TrackInfo[] Entries(JsonElement root, string property) {
 		if (!root.TryGetProperty(property, out JsonElement list) || list.ValueKind != JsonValueKind.Array) return [];
@@ -545,6 +658,16 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		}
 
 		return [.. tracks];
+	}
+
+	private static bool IsTruncated(ReadOnlySpan<TrackInfo> incoming, ReadOnlySpan<TrackInfo> current) {
+		if (incoming.Length == 0 || incoming.Length >= current.Length) return false;
+
+		for (int i = 0; i < incoming.Length; i++) {
+			if (incoming[i].Uri != current[i].Uri) return false;
+		}
+
+		return true;
 	}
 
 	private void ApplyContext(JsonElement root) {
@@ -602,6 +725,24 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		}
 
 		return fallback;
+	}
+
+	public void PlayContext(string contextUri, string trackUri, IReadOnlyList<string> trackUris) => _ = PlayContextAsync(contextUri, trackUri, trackUris);
+
+	private async Task PlayContextAsync(string contextUri, string trackUri, IReadOnlyList<string> trackUris) {
+		_error = null;
+
+		if (!_active) await SendAsync("activate", null);
+
+		bool single = contextUri.StartsWith("spotify:track:", StringComparison.Ordinal);
+		IReadOnlyList<string> pages = single || contextUri.Contains(":collection", StringComparison.Ordinal) ? trackUris : [];
+
+		if (await _connect.PlayAsync(DeviceName, contextUri, pages, trackUri, single ? "search" : "your_library", _lifetime.Token)) {
+			await SendAsync("get_queue", writer => writer.WriteNumber("limit", 0));
+			return;
+		}
+
+		await SendAsync("play", writer => writer.WriteString("uri", trackUri));
 	}
 
 	private async Task SendAsync(string command, Action<Utf8JsonWriter>? fields) {

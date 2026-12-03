@@ -35,6 +35,8 @@ public class Button : Label
 
 	public bool IsArmed => IsCursorOver;
 
+	protected bool IsPressed => _pressed && IsCursorOver;
+
 	public override void OnCursorEntered() => Repaint();
 
 	public Action? CursorExited { get; set; }

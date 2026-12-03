@@ -75,6 +75,10 @@ public sealed class TextEntry : Panel
 
 	public bool Pill { get; init; }
 
+	public float? Radius { get; init; }
+
+	public float? HoverRadius { get; init; }
+
 	public Action<IPainter>? PaintAdornment { get; set; }
 
 	public Func<uint, KeyModifiers, bool>? KeyPreview { get; set; }
@@ -148,11 +152,11 @@ public sealed class TextEntry : Panel
 	}
 
 	public override void OnCursorEntered() {
-		if (Pill) Repaint();
+		if (Pill || Radius is not null) Repaint();
 	}
 
 	public override void OnCursorExited() {
-		if (Pill) Repaint();
+		if (Pill || Radius is not null) Repaint();
 	}
 
 	public override void OnSetFocus() {
@@ -553,7 +557,13 @@ public sealed class TextEntry : Panel
 		float radius = Metrics.RadiusSmall * scale;
 		bool focused = HasFocus;
 
-		if (Pill) {
+		if (Radius is { } fixedRadius) {
+			bool hot = IsCursorOver || focused;
+			radius = (hot && HoverRadius is { } hoverRadius ? hoverRadius : fixedRadius) * scale;
+			painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, radius, hot ? Theme.ButtonSecondaryBackground : Theme.InputBackground);
+			painter.StrokeRoundedRectangle(ScreenX + (0.5f * scale), ScreenY + (0.5f * scale), Wide - scale, Tall - scale, radius, scale, focused ? Theme.Foreground : hot ? Theme.CardBorderHover : Theme.CardBorder);
+		}
+		else if (Pill) {
 			radius = Tall / 2f;
 			painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, radius, IsCursorOver || focused ? Theme.ButtonSecondaryBackground : Theme.InputBackground);
 

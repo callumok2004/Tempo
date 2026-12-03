@@ -99,6 +99,10 @@ public static class Theme
 		Color primaryHover = Palette.FromOklch(0.88f, chroma * 0.85f, hue);
 		Color onPrimary = Palette.FromOklch(0.26f, chroma * 0.7f, hue);
 
+		Color onSecondaryContainer = Palette.FromOklch(0.9f, chroma * 0.35f, hue);
+		SliderFill = onSecondaryContainer;
+		SliderTrack = onSecondaryContainer.WithAlpha(0.2f);
+
 		Accent = primary;
 		ButtonBackground = primary;
 		ButtonHoverBackground = primaryHover;
@@ -117,7 +121,7 @@ public static class Theme
 
 		WindowBackground = Palette.FromOklch(0.12f, neutral, hue);
 		CardBackground = Palette.FromOklch(0.12f, neutral, hue, 0.55f);
-		PlayerBackground = Palette.FromOklch(0.12f, neutral, hue, 0.5f);
+		PlayerBackground = Palette.FromOklch(0.1f, neutral, hue, 0.82f);
 
 		Color surface = Palette.FromOklch(0.2f, neutral, hue, 0.96f);
 		MenuBackground = surface;

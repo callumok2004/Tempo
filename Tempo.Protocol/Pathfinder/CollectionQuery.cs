@@ -119,7 +119,8 @@ public static class CollectionQuery
 		long milliseconds = TryPath(data, out JsonElement duration, "trackDuration", "totalMilliseconds") || TryPath(data, out duration, "duration", "totalMilliseconds") ? duration.GetInt64() : 0;
 		bool playable = !TryPath(data, out JsonElement play, "playability", "playable") || play.ValueKind != JsonValueKind.False;
 
-		return new CollectionTrack(uri, Text(data, "name"), Artists(data), album, albumUri, image, TimeSpan.FromMilliseconds(milliseconds), added, playable, number);
+		(string[] artistUris, string[] artistNames) = ArtistRefs.Read(data);
+		return new CollectionTrack(uri, Text(data, "name"), Artists(data), album, albumUri, image, TimeSpan.FromMilliseconds(milliseconds), added, playable, number) { ArtistUris = artistUris, ArtistNames = artistNames };
 	}
 
 	private static string Artists(JsonElement data) {

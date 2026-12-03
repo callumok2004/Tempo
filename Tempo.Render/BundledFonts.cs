@@ -4,7 +4,7 @@ namespace Tempo.Render;
 
 public sealed class BundledFonts : IDisposable
 {
-	private static readonly string[] Files = ["geist.ttf"];
+	private static readonly string[] Files = ["inter.ttf", "geist.ttf"];
 
 	public BundledFonts(DWrite.IDWriteFactory factory, string directory) {
 		using DWrite.IDWriteFactory5? factory5 = factory.QueryInterfaceOrNull<DWrite.IDWriteFactory5>();

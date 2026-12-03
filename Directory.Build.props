@@ -32,7 +32,7 @@
 
 	<PropertyGroup>
 		<ServerGarbageCollection>false</ServerGarbageCollection>
-		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+		<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
 		<RetainVMGarbageCollection>false</RetainVMGarbageCollection>
 	</PropertyGroup>
 

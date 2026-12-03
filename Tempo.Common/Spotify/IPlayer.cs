@@ -11,6 +11,7 @@ public enum PlaybackState : byte
 public interface IPlayer
 {
 	void Play(string uri);
+	void PlayContext(string contextUri, string trackUri, IReadOnlyList<string> trackUris);
 	void TogglePause();
 	void Next();
 	void Previous();
@@ -19,6 +20,8 @@ public interface IPlayer
 	void Seek(TimeSpan position);
 	void SetVolume(float volume);
 	void SetAudioSettings(AudioSettings settings);
+	bool HasKey();
+	void SetKey(string key);
 
 	PlaybackState GetState();
 	TrackInfo? GetTrack();

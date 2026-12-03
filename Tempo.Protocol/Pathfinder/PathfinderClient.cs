@@ -16,6 +16,8 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 	private QueryHashes Hashes => _hashes ??= new QueryHashes(_http);
 
 	public async Task<JsonDocument> QueryAsync(string operation, string variables, CancellationToken cancellation) {
+		long started = System.Diagnostics.Stopwatch.GetTimestamp();
+
 		for (int attempt = 0; ; attempt++) {
 			string hash = await Hashes.GetAsync(operation, cancellation);
 			string extensions = $"{{\"persistedQuery\":{{\"version\":1,\"sha256Hash\":\"{hash}\"}}}}";
@@ -28,11 +30,16 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
 
 			if (attempt == 0 && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound) {
+				Tempo.Core.Log.Write($"Pathfinder {operation}: HTTP {(int)response.StatusCode}, refreshing query hashes");
 				await Hashes.RefreshAsync(cancellation);
 				continue;
 			}
 
 			response.EnsureSuccessStatusCode();
+
+			double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+
+			if (elapsed > 1500) Tempo.Core.Log.Write($"Pathfinder {operation}: slow ({elapsed:F0} ms)");
 
 			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
 			return await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);

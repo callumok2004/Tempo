@@ -29,6 +29,7 @@ public sealed class WindowEvents
 	public Action<uint>? DpiChanged;
 	public Action<nuint>? Timer;
 	public Action? Posted;
+	public Action<uint>? HotKey;
 	public Action? Closed;
 
 	public Func<bool>? CloseRequested;
@@ -421,6 +422,7 @@ public sealed unsafe class AppWindow : IAppWindow, IDisposable
 
 			case Win32.WmExtraButtonUp:
 				window.Events.MouseUp?.Invoke(ButtonOf(message, wParam), Win32.LowWord(lParam), Win32.HighWord(lParam));
+				window.Events.HotKey?.Invoke(Win32.HighWord(wParam) == 1 ? 0xA6u : 0xA7u);
 				return 1;
 
 			case Win32.WmKeyDown:
@@ -435,6 +437,10 @@ public sealed unsafe class AppWindow : IAppWindow, IDisposable
 
 			case Win32.WmApp:
 				window.Events.Posted?.Invoke();
+				return 0;
+
+			case Win32.WmHotKey:
+				window.Events.HotKey?.Invoke((uint)(((long)lParam >> 16) & 0xFFFF));
 				return 0;
 
 			case Win32.WmTimer:

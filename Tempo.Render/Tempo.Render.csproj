@@ -12,12 +12,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<EmbeddedResource Include="Ambient\Ambient.hlsl" />
-	</ItemGroup>
-
-	<ItemGroup>
 		<None Include="Assets\codicon.ttf" CopyToOutputDirectory="PreserveNewest" />
 		<None Include="Assets\geist.ttf" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="Assets\inter.ttf" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="Assets\inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
 		<None Include="Assets\tempo-icon.bgra" CopyToOutputDirectory="PreserveNewest" Condition="'$(TempoDev)'!='true'" />
 		<None Include="Assets\tempo-dev-icon.bgra" Link="Assets\tempo-icon.bgra" CopyToOutputDirectory="PreserveNewest" Condition="'$(TempoDev)'=='true'" />
 
@@ -28,8 +26,8 @@
 	<ItemGroup>
 		<PackageReference Include="Vortice.Direct2D1" />
 		<PackageReference Include="Vortice.Direct3D11" />
-		<PackageReference Include="Vortice.D3DCompiler" />
-		<PackageReference Include="Vortice.DXGI" />		<PackageReference Include="Vortice.DirectComposition" />
+		<PackageReference Include="Vortice.DXGI" />	
+		<PackageReference Include="Vortice.DirectComposition" />
 		<PackageReference Include="Vortice.Win32" />
 	</ItemGroup>
 </Project>

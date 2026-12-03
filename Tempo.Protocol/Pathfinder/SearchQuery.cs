@@ -78,7 +78,8 @@ public static class SearchQuery
 				string album = TryPath(data, out JsonElement albumName, "albumOfTrack", "name") ? albumName.GetString() ?? string.Empty : string.Empty;
 				string? cover = TryPath(data, out JsonElement coverArt, "albumOfTrack", "coverArt") ? Image(coverArt) : null;
 				long milliseconds = TryPath(data, out JsonElement duration, "duration", "totalMilliseconds") ? duration.GetInt64() : 0;
-				return new Entity(EntityKind.Track, uri, Text(data, "name"), Artists(data), cover, TimeSpan.FromMilliseconds(milliseconds), album);
+				(string[] trackArtistUris, string[] trackArtistNames) = ArtistRefs.Read(data);
+				return new Entity(EntityKind.Track, uri, Text(data, "name"), Artists(data), cover, TimeSpan.FromMilliseconds(milliseconds), album) { ArtistUris = trackArtistUris, ArtistNames = trackArtistNames, AlbumUri = ArtistRefs.AlbumUri(data) };
 			case "Artist":
 				string? avatar = TryPath(data, out JsonElement visuals, "visuals", "avatarImage") ? Image(visuals) : null;
 				return new Entity(EntityKind.Artist, uri, TryPath(data, out JsonElement name, "profile", "name") ? name.GetString() ?? string.Empty : string.Empty, "Artist", avatar, TimeSpan.Zero);

@@ -194,7 +194,10 @@ public sealed class VectorIcon : IVectorIcon, IDisposable
 			float x = Number(element, "x");
 			float y = Number(element, "y");
 
-			shapes.Add(CreateShape(factory.CreateRectangleGeometry(new Vortice.Mathematics.Rect(x, y, width, height)), element, inherited));
+			float radius = Number(element, "rx");
+			Vortice.Mathematics.Rect bounds = new(x, y, width, height);
+			D2D.ID2D1Geometry geometry = radius > 0f ? factory.CreateRoundedRectangleGeometry(new D2D.RoundedRectangle(new System.Drawing.RectangleF(x, y, width, height), radius, radius)) : factory.CreateRectangleGeometry(bounds);
+			shapes.Add(CreateShape(geometry, element, inherited));
 		}
 	}
 

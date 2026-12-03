@@ -8,7 +8,13 @@ public sealed class ShellRoot : Panel, IWindowChrome
 {
 	private readonly TopBar _top;
 	private readonly SettingsPage _settings = new() { Visible = false };
+	private readonly JamPage _jam = new() { Visible = false };
 	private readonly CollectionPage _collection = new() { Visible = false };
+	private readonly ArtistView _artist;
+	private readonly LyricsView _lyrics = new() { Visible = false };
+	private readonly ProfileView _profile;
+	private readonly TrackView _trackView;
+	private readonly NextSongCard _next = new();
 	private readonly SearchPage _search;
 	private readonly Stack<Route> _back = [];
 	private readonly Stack<Route> _forward = [];
@@ -20,6 +26,11 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Search,
 		Settings,
 		Collection,
+		Artist,
+		Lyrics,
+		Profile,
+		Track,
+		Jam,
 	}
 
 	private sealed record Route(RouteKind Kind, string? Argument);
@@ -102,7 +113,17 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 	public ShellRoot() {
 		_explorer = new ProcessExplorer(_processes);
-		_player = new PlayerBar(_right.ToggleQueue);
+		Host.OnMediaKey(key => {
+			switch (key) {
+				case 0xB0: Player.Next(); break;
+				case 0xB1: Player.Previous(); break;
+				case 0xB2: Player.Stop(); break;
+				case 0xB3: Player.TogglePause(); break;
+				case 0xA6: GoBack(); break;
+				case 0xA7: GoForward(); break;
+			}
+		});
+		_player = new PlayerBar(_right.ToggleQueue, ToggleLyrics);
 		_top = new TopBar(() => Navigate(new Route(RouteKind.Settings, null)), GoBack, GoForward, () => Navigate(new Route(RouteKind.Home, null)), _explorer.Toggle);
 		_sampler = new Timer(_ => {
 			Tempo.Core.Native.ResourceUsage usage = _processes.Sample();
@@ -120,7 +141,16 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		AddChild(_library);
 		AddChild(_main);
 		AddChild(_settings);
+		AddChild(_jam);
 		AddChild(_collection);
+		_artist = new ArtistView(OpenEntity) { Visible = false };
+		AddChild(_artist);
+		AddChild(_lyrics);
+		_profile = new ProfileView(OpenEntity) { Visible = false };
+		AddChild(_profile);
+		_trackView = new TrackView(OpenEntity) { Visible = false };
+		AddChild(_trackView);
+		AddChild(_next);
 		_search = new SearchPage(OpenEntity) { Visible = false };
 		AddChild(_search);
 		AddChild(_right);
@@ -128,11 +158,21 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 		_dropdown = new SearchDropdown(_top.Search, query => Navigate(new Route(RouteKind.Search, query)), OpenEntity);
 		_library.Opened = item => {
-			if (item.Kind != Tempo.Common.Spotify.LibraryKind.Folder && item.Kind != Tempo.Common.Spotify.LibraryKind.Artist) Navigate(new Route(RouteKind.Collection, item.Uri));
+			if (item.Kind == Tempo.Common.Spotify.LibraryKind.Artist) Navigate(new Route(RouteKind.Artist, item.Uri));
+			else if (item.Kind != Tempo.Common.Spotify.LibraryKind.Folder) Navigate(new Route(RouteKind.Collection, item.Uri));
 		};
 		_look = new NowPlayingLook(this);
 		Theme.Changed += Repaint;
 		_top.Search.FocusGained = _dropdown.Open;
+		_main.Opened = OpenEntity;
+		ContextMenus.OpenJam = () => Navigate(new Route(RouteKind.Jam, null));
+		Navigator.Open = uri => Navigate(new Route(uri.StartsWith("spotify:artist:", StringComparison.Ordinal) ? RouteKind.Artist : uri.StartsWith("spotify:track:", StringComparison.Ordinal) ? RouteKind.Track : uri.StartsWith("spotify:user:", StringComparison.Ordinal) && !uri.Contains(":collection", StringComparison.Ordinal) && !uri.Contains(":playlist:", StringComparison.Ordinal) ? RouteKind.Profile : RouteKind.Collection, uri));
+
+		if (Layout.GetText("route") is { } saved && saved.IndexOf('\t') is var tab and > 0 && Enum.TryParse(saved[..tab], out RouteKind kind) && kind != RouteKind.Home) {
+			string argument = saved[(tab + 1)..];
+
+			if (kind is RouteKind.Settings or RouteKind.Jam || argument.Length > 0) Show(new Route(kind, kind is RouteKind.Settings or RouteKind.Jam ? null : argument));
+		}
 	}
 
 	private void OpenEntity(Tempo.Common.Spotify.Entity entity) {
@@ -140,6 +180,15 @@ public sealed class ShellRoot : Panel, IWindowChrome
 			case Tempo.Common.Spotify.EntityKind.Album:
 			case Tempo.Common.Spotify.EntityKind.Playlist:
 				Navigate(new Route(RouteKind.Collection, entity.Uri));
+				break;
+			case Tempo.Common.Spotify.EntityKind.Artist:
+				Navigate(new Route(RouteKind.Artist, entity.Uri));
+				break;
+			case Tempo.Common.Spotify.EntityKind.Profile:
+				Navigate(new Route(RouteKind.Profile, entity.Uri));
+				break;
+			case Tempo.Common.Spotify.EntityKind.Track:
+				Navigate(new Route(RouteKind.Track, entity.Uri));
 				break;
 			case Tempo.Common.Spotify.EntityKind.Query:
 				Navigate(new Route(RouteKind.Search, entity.Name));
@@ -158,6 +207,11 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Show(route);
 	}
 
+	private void ToggleLyrics() {
+		if (_route.Kind == RouteKind.Lyrics) GoBack();
+		else Navigate(new Route(RouteKind.Lyrics, null));
+	}
+
 	private void GoBack() {
 		if (_back.Count == 0) return;
 
@@ -174,8 +228,14 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 	private void Show(Route route) {
 		_route = route;
+		Layout.SetText("route", $"{route.Kind}\t{route.Argument}");
 		_settings.Visible = route.Kind == RouteKind.Settings;
+		_jam.Visible = route.Kind == RouteKind.Jam;
 		_collection.Visible = route.Kind == RouteKind.Collection;
+		_artist.Visible = route.Kind == RouteKind.Artist;
+		_lyrics.Visible = route.Kind == RouteKind.Lyrics;
+		_profile.Visible = route.Kind == RouteKind.Profile;
+		_trackView.Visible = route.Kind == RouteKind.Track;
 		_main.Visible = route.Kind == RouteKind.Home;
 		_search.Visible = route.Kind == RouteKind.Search;
 
@@ -186,6 +246,21 @@ public sealed class ShellRoot : Panel, IWindowChrome
 			case RouteKind.Collection:
 				_collection.Open(route.Argument!);
 				break;
+			case RouteKind.Lyrics:
+				_lyrics.Activate();
+				break;
+			case RouteKind.Jam:
+				_jam.Activate();
+				break;
+			case RouteKind.Profile:
+				_profile.Open(route.Argument!);
+				break;
+			case RouteKind.Track:
+				_trackView.Open(route.Argument!);
+				break;
+			case RouteKind.Artist:
+				_artist.Open(route.Argument!);
+				break;
 		}
 
 		_top.SetHistory(_back.Count > 0, _forward.Count > 0);
@@ -194,20 +269,37 @@ public sealed class ShellRoot : Panel, IWindowChrome
 	}
 
 	public override void PaintBackground(IPainter painter) {
-		if (_look.Backdrop is { } backdrop) painter.DrawImage(backdrop, ScreenX, ScreenY, Wide, Tall, false);
+		if (_look.Backdrop is { } backdrop) {
+			float fill = MathF.Max(Wide / MathF.Max(1f, backdrop.GetWidth()), Tall / MathF.Max(1f, backdrop.GetHeight()));
+			float width = backdrop.GetWidth() * fill;
+			float height = backdrop.GetHeight() * fill;
+			painter.PushClip(ScreenX, ScreenY, Wide, Tall);
+			painter.DrawImage(backdrop, ScreenX + ((Wide - width) / 2f), ScreenY + ((Tall - height) / 2f), width, height, false);
+			painter.PopClip();
+		}
 		else painter.FillRectangle(ScreenX, ScreenY, Wide, Tall, Theme.WindowBackground);
 	}
 
 	public void PlayerChanged() {
 		_look.TrackChanged(Player.GetTrack()?.CoverUrl);
 		_right.TrackChanged();
+		_lyrics.TrackChanged();
+		_next.Visible = _next.Next is not null;
+		_next.Repaint();
+		_top.Repaint();
 		_player.Repaint();
 		_main.Repaint();
 		_collection.Repaint();
+		_artist.Repaint();
 		_search.Repaint();
 	}
 
-	public void SessionChanged() => _player.Repaint();
+	public void SessionChanged() {
+		_top.Account.Load();
+		_main.Load();
+		_main.Repaint();
+		_player.Repaint();
+	}
 
 	public WindowHit HitTest(float x, float y) => _top.HitTest(x - _top.X, y - _top.Y);
 
@@ -239,9 +331,18 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 		_main.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_settings.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_jam.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_collection.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_artist.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_lyrics.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_profile.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_trackView.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_search.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 
 		_right.SetBounds(Wide - gap - right, contentTop, showRight ? right : 0f, height);
+
+		float cardHeight = NextSongCard.Height * scale;
+		float cardWidth = MathF.Min(NextSongCard.MaxWidth * scale, _player.Wide);
+		_next.SetBounds(_player.X, _player.Y - (gap / 2f) - cardHeight, cardWidth, cardHeight);
 	}
 }

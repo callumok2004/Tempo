@@ -27,4 +27,7 @@ public sealed record TrackInfo(string Uri, byte[] Gid, string Name, string Album
 public interface IContent
 {
 	Task<TrackInfo> GetTrackAsync(string uri, CancellationToken cancellation);
+	Task<ProfilePage> GetProfilePageAsync(string uri, CancellationToken cancellation);
+	Task<Lyrics?> GetLyricsAsync(TrackInfo track, CancellationToken cancellation);
+	Task<string[]> GetAutoplayAsync(string contextUri, string trackUri, CancellationToken cancellation);
 }

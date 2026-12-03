@@ -22,7 +22,7 @@ public sealed class Settings
 
 	public float ZoomFactor => MathF.Pow(ZoomStep, ZoomLevel);
 
-	public string[] UiFontFamily { get; private set; } = ["Geist", "Segoe WPC", "Segoe UI", "Tahoma"];
+	public string[] UiFontFamily { get; private set; } = ["Inter", "Segoe UI", "Tahoma"];
 
 	public float UiFontSize { get; private set; } = 13f;
 

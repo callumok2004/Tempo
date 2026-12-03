@@ -52,6 +52,21 @@ public static unsafe partial class Win32
 	public const uint WmMouseHWheel = 0x020E;
 	public const uint WmTimer = 0x0113;
 	public const uint WmApp = 0x8000;
+	public const uint WmHotKey = 0x0312;
+
+	[LibraryImport("user32.dll")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	public static partial bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+
+	[LibraryImport(User32, EntryPoint = "SetWindowsHookExW")]
+	public static partial nint SetWindowsHookEx(int hook, delegate* unmanaged<int, nint, nint, nint> callback, nint module, uint thread);
+
+	[LibraryImport(User32)]
+	public static partial nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
+
+	[LibraryImport(User32)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	public static partial bool UnhookWindowsHookEx(nint hook);
 	public const uint WmDpiChanged = 0x02E0;
 	public const uint WmGetMinMaxInfo = 0x0024;
 	public const uint WmActivate = 0x0006;

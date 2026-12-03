@@ -15,6 +15,13 @@ public interface IWindowChrome
 	void SetMaximized(bool maximized);
 }
 
+public enum UiDebug : byte
+{
+	PanelTree,
+	Layout,
+	Paint,
+}
+
 public interface IUiHost
 {
 	int Run(Panel root, IWindowChrome? chrome);
@@ -24,4 +31,9 @@ public interface IUiHost
 	void Close();
 
 	void Post(Action work);
+	void OnMediaKey(Action<uint> handler);
+
+	KeyModifiers GetModifiers();
+	bool IsDebugEnabled(UiDebug debug);
+	void ToggleDebug(UiDebug debug);
 }

@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 
 using Tempo.Common.Spotify;
+using Tempo.Core;
 using Tempo.Protocol.Protobuf;
 
 namespace Tempo.Protocol.Content;
@@ -11,6 +12,8 @@ public sealed class ContentService : IContent, IDisposable
 	private const string SpClient = "https://spclient.wg.spotify.com";
 	private const string ImageHost = "https://i.scdn.co/image/";
 	private const int ImageLarge = 2;
+
+	private static readonly Func<HttpClient, TrackInfo, CancellationToken, Task<Lyrics?>>[] LyricProviders = [LrcLib.GetAsync, LrcLib.SearchAsync, Netease.GetAsync];
 
 	private readonly ISession _session;
 	private readonly HttpClient _http = new();
@@ -27,6 +30,145 @@ public sealed class ContentService : IContent, IDisposable
 		ProtoWriter body = new ProtoWriter().Message(2, new ProtoWriter().String(1, uri).Message(2, new ProtoWriter().Varint(1, TrackV4)));
 		byte[] response = await SendAsync(HttpMethod.Post, $"{SpClient}/extended-metadata/v0/extended-metadata?market=from_token", body.Written.ToArray(), cancellation);
 		return ParseTrack(uri, ExtensionData(response));
+	}
+
+	public async Task<ProfilePage> GetProfilePageAsync(string uri, CancellationToken cancellation) {
+		string id = uri[(uri.LastIndexOf(':') + 1)..];
+		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}?playlist_limit=10&artist_limit=10&episode_limit=10&market=from_token");
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+		request.Headers.Accept.ParseAdd("application/json");
+		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+		string text = await response.Content.ReadAsStringAsync(cancellation);
+
+		if (!response.IsSuccessStatusCode || text.Length == 0 || text[0] != '{') {
+			Log.Write($"Profile {id}: HTTP {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}");
+			throw new InvalidDataException("Couldn't load this profile.");
+		}
+
+		using JsonDocument document = JsonDocument.Parse(text);
+		JsonElement root = document.RootElement;
+		Entity[] following = await PeopleAsync(id, "following", cancellation);
+		Entity[] followers = await PeopleAsync(id, "followers", cancellation);
+		return new ProfilePage(uri, Str(root, "name"), Str(root, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, Int(root, "followers_count"), Int(root, "following_count"), Int(root, "total_public_playlists_count"), Items(root, "public_playlists", EntityKind.Playlist), Items(root, "recently_played_artists", EntityKind.Artist)) { Following = following, Followers = followers };
+	}
+
+	private async Task<Entity[]> PeopleAsync(string id, string section, CancellationToken cancellation) {
+		try {
+			using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}/{section}?market=from_token");
+			request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+			request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+			request.Headers.Accept.ParseAdd("application/json");
+			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+			string text = await response.Content.ReadAsStringAsync(cancellation);
+
+			if (!response.IsSuccessStatusCode || text.Length == 0 || text[0] != '{') {
+				Log.Write($"Profile {section}: HTTP {(int)response.StatusCode}");
+				return [];
+			}
+
+			using JsonDocument document = JsonDocument.Parse(text);
+
+			if (!document.RootElement.TryGetProperty("profiles", out JsonElement profiles) || profiles.ValueKind != JsonValueKind.Array) return [];
+
+			List<Entity> people = [];
+
+			foreach (JsonElement person in profiles.EnumerateArray()) {
+				string uri = Str(person, "uri");
+
+				if (uri.Length == 0) continue;
+
+				EntityKind kind = uri.StartsWith("spotify:artist:", StringComparison.Ordinal) ? EntityKind.Artist : EntityKind.Profile;
+				people.Add(new Entity(kind, uri, Str(person, "name"), kind == EntityKind.Artist ? "Artist" : "Profile", Str(person, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, TimeSpan.Zero));
+			}
+
+			return [.. people];
+		}
+		catch (Exception exception) when (exception is HttpRequestException or JsonException) {
+			Log.Write($"Profile {section}: {exception.Message}");
+			return [];
+		}
+	}
+
+	private static Entity[] Items(JsonElement root, string property, EntityKind kind) {
+		if (!root.TryGetProperty(property, out JsonElement items) || items.ValueKind != JsonValueKind.Array) return [];
+
+		List<Entity> entities = [];
+
+		foreach (JsonElement item in items.EnumerateArray()) {
+			string uri = Str(item, "uri");
+
+			if (uri.Length == 0) continue;
+
+			string subtitle = kind == EntityKind.Artist ? "Artist" : Str(item, "owner_name") is { Length: > 0 } owner ? $"By {owner}" : "Playlist";
+			entities.Add(new Entity(kind, uri, Str(item, "name"), subtitle, Str(item, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, TimeSpan.Zero));
+		}
+
+		return [.. entities];
+	}
+
+	private static string ImageUrl(string image) {
+		if (image.StartsWith("spotify:image:", StringComparison.Ordinal)) return ImageHost + image["spotify:image:".Length..];
+
+		if (image.StartsWith("spotify:mosaic:", StringComparison.Ordinal)) return "https://mosaic.scdn.co/640/" + string.Concat(image["spotify:mosaic:".Length..].Split(':'));
+
+		return image;
+	}
+
+	private static string Str(JsonElement element, string property) => element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+
+	private static int Int(JsonElement element, string property) => element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+
+	public async Task<Lyrics?> GetLyricsAsync(TrackInfo track, CancellationToken cancellation) {
+		foreach (Func<HttpClient, TrackInfo, CancellationToken, Task<Lyrics?>> provider in LyricProviders) {
+			try {
+				if (await provider(_http, track, cancellation) is { Lines.Length: > 0 } lyrics) return lyrics;
+			}
+			catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellation.IsCancellationRequested) {
+				Log.Write($"Lyrics provider failed: {exception.Message}");
+			}
+		}
+
+		return null;
+	}
+
+	public async Task<string[]> GetAutoplayAsync(string contextUri, string trackUri, CancellationToken cancellation) {
+		ProtoWriter body = new ProtoWriter().String(1, contextUri).String(2, trackUri);
+		byte[] response = await SendAsync(HttpMethod.Post, $"{SpClient}/context-resolve/v1/autoplay", body.Written.ToArray(), cancellation);
+		List<string> uris = [];
+
+		if (response.Length > 0 && response[0] == (byte)'{') {
+			using JsonDocument document = JsonDocument.Parse(response);
+
+			if (!document.RootElement.TryGetProperty("pages", out JsonElement pages)) {
+				Log.Write($"Autoplay response: {System.Text.Encoding.UTF8.GetString(response.AsSpan(0, Math.Min(response.Length, 400)))}");
+				return [];
+			}
+
+			foreach (JsonElement page in pages.EnumerateArray()) {
+				if (!page.TryGetProperty("tracks", out JsonElement tracks)) continue;
+
+				foreach (JsonElement track in tracks.EnumerateArray()) {
+					if (track.TryGetProperty("uri", out JsonElement value) && value.GetString() is { Length: > 0 } uri && uri != trackUri) uris.Add(uri);
+				}
+			}
+
+			return [.. uris];
+		}
+
+		ProtoReader context = new(response);
+
+		while (context.Find(5)) {
+			ProtoReader page = context.Message;
+
+			while (page.Find(4)) {
+				ProtoReader track = page.Message;
+
+				if (track.Find(1) && track.String is { Length: > 0 } uri && uri != trackUri) uris.Add(uri);
+			}
+		}
+
+		return [.. uris];
 	}
 
 	private async Task<byte[]> SendAsync(HttpMethod method, string url, byte[]? protobuf, CancellationToken cancellation) {

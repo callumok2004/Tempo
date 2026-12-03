@@ -17,12 +17,14 @@ public sealed class TextFont : ITextFont, IDisposable
 
 	private readonly ushort[] _asciiGlyphs = new ushort[AsciiCount];
 	private readonly float[] _asciiAdvances = new float[AsciiCount];
-	private static readonly string[] FallbackFamilies = ["Segoe UI", "Segoe UI Symbol", "Cambria Math", "Segoe UI Emoji"];
-
 	private readonly Dictionary<char, (int Face, ushort Glyph, float Advance)> _extended = [];
 	private readonly Dictionary<int, (int Face, ushort Glyph, float Advance)> _supplementary = [];
-	private readonly List<(DWrite.IDWriteFontFace Face, float Scale)?> _fallbacks = [];
+	private readonly List<(DWrite.IDWriteFontFace Face, float Scale, bool Color)> _fallbacks = [];
+	private readonly Dictionary<string, int> _fallbackIndex = [];
+	private readonly DWrite.IDWriteFontFallback? _systemFallback;
+	private readonly FallbackSource _source = new();
 	private readonly DWrite.FontWeight _weight;
+	private readonly DWrite.FontStyle _style;
 
 	private readonly uint[] _codePointScratch = new uint[1];
 	private readonly ushort[] _glyphScratch = new ushort[1];
@@ -44,8 +46,11 @@ public sealed class TextFont : ITextFont, IDisposable
 
 		SizeInPixels = sizeInPixels;
 		_weight = weight;
+		_style = italic ? DWrite.FontStyle.Italic : DWrite.FontStyle.Normal;
 
 		_collection = factory.GetSystemFontCollection(checkForUpdates: false);
+
+		using (DWrite.IDWriteFactory2? factory2 = factory.QueryInterfaceOrNull<DWrite.IDWriteFactory2>()) _systemFallback = factory2?.SystemFontFallback;
 
 		uint familyIndex = 0;
 		FamilyName = familyCandidates.Length > 0 ? familyCandidates[0] : "Segoe UI";
@@ -161,9 +166,9 @@ public sealed class TextFont : ITextFont, IDisposable
 
 	internal (int Face, ushort Glyph, float Advance) GetGlyph(char character) => character < AsciiCount ? (0, _asciiGlyphs[character], _asciiAdvances[character]) : Resolve(character);
 
-	internal DWrite.IDWriteFontFace FaceAt(int face) => face == 0 ? _fontFace : _fallbacks[face - 1]!.Value.Face;
+	internal DWrite.IDWriteFontFace FaceAt(int face) => face == 0 ? _fontFace : _fallbacks[face - 1].Face;
 
-	internal bool IsColorFace(int face) => face > 0 && FallbackFamilies[face - 1] == "Segoe UI Emoji";
+	internal bool IsColorFace(int face) => face > 0 && _fallbacks[face - 1].Color;
 
 	internal (int Face, ushort Glyph, float Advance) GetGlyph(int codePoint) {
 		if (_supplementary.TryGetValue(codePoint, out (int Face, ushort Glyph, float Advance) cached)) return cached;
@@ -171,14 +176,7 @@ public sealed class TextFont : ITextFont, IDisposable
 		(int Face, ushort Glyph, float Advance) resolved = (0, 0, CellWidth * 2f);
 
 		if (Lookup(_fontFace, _designScale, (uint)codePoint) is { } primary) resolved = (0, primary.Glyph, primary.Advance);
-		else {
-			for (int i = FallbackFamilies.Length - 1; i >= 0; i--) {
-				if (Fallback(i) is not { } fallback || Lookup(fallback.Face, fallback.Scale, (uint)codePoint) is not { } found) continue;
-
-				resolved = (i + 1, found.Glyph, found.Advance);
-				break;
-			}
-		}
+		else if (Map(codePoint) is { } face && Lookup(_fallbacks[face].Face, _fallbacks[face].Scale, (uint)codePoint) is { } found) resolved = (face + 1, found.Glyph, found.Advance);
 
 		_supplementary[codePoint] = resolved;
 		return resolved;
@@ -190,17 +188,44 @@ public sealed class TextFont : ITextFont, IDisposable
 		(int Face, ushort Glyph, float Advance) resolved = (0, 0, CellWidth);
 
 		if (Lookup(_fontFace, _designScale, character) is { } primary) resolved = (0, primary.Glyph, primary.Advance);
-		else if (!char.IsSurrogate(character)) {
-			for (int i = 0; i < FallbackFamilies.Length; i++) {
-				if (Fallback(i) is not { } fallback || Lookup(fallback.Face, fallback.Scale, character) is not { } found) continue;
-
-				resolved = (i + 1, found.Glyph, _isMonospace ? CellWidth * MathF.Max(1f, MathF.Round(found.Advance / CellWidth)) : found.Advance);
-				break;
-			}
-		}
+		else if (!char.IsSurrogate(character) && Map(character) is { } face && Lookup(_fallbacks[face].Face, _fallbacks[face].Scale, character) is { } found) resolved = (face + 1, found.Glyph, _isMonospace ? CellWidth * MathF.Max(1f, MathF.Round(found.Advance / CellWidth)) : found.Advance);
 
 		_extended[character] = resolved;
 		return resolved;
+	}
+
+	private int? Map(int codePoint) {
+		if (_systemFallback is null) return null;
+
+		uint length = _source.Set(codePoint);
+		DWrite.IDWriteFont? mapped = null;
+
+		try {
+			_systemFallback.MapCharacters(_source, 0, length, _collection, FamilyName, _weight, _style, DWrite.FontStretch.Normal, 0, out mapped, out _);
+
+			if (mapped is null) return null;
+
+			using DWrite.IDWriteFontFamily family = mapped.FontFamily;
+			using DWrite.IDWriteLocalizedStrings names = family.FamilyNames;
+			string key = $"{names.GetString(0)}|{mapped.Weight}|{mapped.Style}";
+
+			if (_fallbackIndex.TryGetValue(key, out int existing)) return existing;
+
+			DWrite.IDWriteFontFace face = mapped.CreateFontFace();
+			bool color;
+
+			using (DWrite.IDWriteFontFace2? face2 = face.QueryInterfaceOrNull<DWrite.IDWriteFontFace2>()) color = face2 is not null && face2.IsColorFont;
+
+			_fallbacks.Add((face, SizeInPixels / face.Metrics.DesignUnitsPerEm, color));
+			_fallbackIndex[key] = _fallbacks.Count - 1;
+			return _fallbacks.Count - 1;
+		}
+		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or SharpGen.Runtime.SharpGenException) {
+			return null;
+		}
+		finally {
+			mapped?.Dispose();
+		}
 	}
 
 	private (ushort Glyph, float Advance)? Lookup(DWrite.IDWriteFontFace face, float scale, char character) => Lookup(face, scale, (uint)character);
@@ -220,21 +245,6 @@ public sealed class TextFont : ITextFont, IDisposable
 		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or SharpGen.Runtime.SharpGenException) {
 			return null;
 		}
-	}
-
-	private (DWrite.IDWriteFontFace Face, float Scale)? Fallback(int index) {
-		while (_fallbacks.Count <= index) _fallbacks.Add(LoadFallback(FallbackFamilies[_fallbacks.Count]));
-
-		return _fallbacks[index];
-	}
-
-	private (DWrite.IDWriteFontFace Face, float Scale)? LoadFallback(string family) {
-		if (!_collection.FindFamilyName(family, out uint index)) return null;
-
-		using DWrite.IDWriteFontFamily fontFamily = _collection.GetFontFamily(index);
-		using DWrite.IDWriteFont font = fontFamily.GetFirstMatchingFont(_weight, DWrite.FontStretch.Normal, DWrite.FontStyle.Normal);
-		DWrite.IDWriteFontFace face = font.CreateFontFace();
-		return (face, SizeInPixels / face.Metrics.DesignUnitsPerEm);
 	}
 
 	public float Measure(ReadOnlySpan<char> text) {
@@ -260,7 +270,10 @@ public sealed class TextFont : ITextFont, IDisposable
 
 		_disposed = true;
 
-		foreach ((DWrite.IDWriteFontFace Face, float Scale)? fallback in _fallbacks) fallback?.Face.Dispose();
+		foreach ((DWrite.IDWriteFontFace Face, float Scale, bool Color) fallback in _fallbacks) fallback.Face.Dispose();
+
+		_systemFallback?.Dispose();
+		_source.Dispose();
 
 		_fontFace?.Dispose();
 		_font?.Dispose();

@@ -39,6 +39,8 @@ public class Panel
 
 	public bool MouseInputEnabled { get; set; } = true;
 
+	public bool ClipChildren { get; set; }
+
 	public bool KeyboardInputEnabled { get; set; }
 
 	public CursorCode Cursor { get; set; }
@@ -125,7 +127,7 @@ public class Panel
 	}
 
 	public void MoveToFront() {
-		if (Parent is not { } parent) return;
+		if (Parent is not { } parent || ReferenceEquals(parent._children[^1], this)) return;
 
 		parent._children.Remove(this);
 		parent._children.Add(this);
@@ -326,7 +328,11 @@ public class Panel
 		PaintBackground(painter);
 		Paint(painter);
 
+		if (ClipChildren) painter.PushClip(ScreenX, ScreenY, Wide, Tall);
+
 		foreach (Panel child in _children) child.PaintTraverse(painter, damage, ScreenX, ScreenY);
+
+		if (ClipChildren) painter.PopClip();
 
 		PostChildPaint(painter);
 		PaintBorder(painter);

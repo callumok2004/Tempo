@@ -33,6 +33,26 @@ public sealed class PathfinderCatalog(ISession session) : ICatalog, IDisposable
 
 	public Task<Collection> GetCollectionAsync(string uri, int offset, int limit, CancellationToken cancellation) => CollectionQuery.FetchAsync(_client, uri, offset, limit, cancellation);
 
+	public Task SaveAsync(string[] uris, CancellationToken cancellation) => LibraryActions.SaveAsync(_client, uris, cancellation);
+
+	public Task RemoveAsync(string[] uris, CancellationToken cancellation) => LibraryActions.RemoveAsync(_client, uris, cancellation);
+
+	public Task<bool[]> AreSavedAsync(string[] uris, CancellationToken cancellation) => LibraryActions.AreSavedAsync(_client, uris, cancellation);
+
+	public Task<LibraryOption[]> GetEditablePlaylistsAsync(string itemUri, CancellationToken cancellation) => LibraryActions.EditablePlaylistsAsync(_client, itemUri, cancellation);
+
+	public Task AddToPlaylistAsync(string playlistUri, string[] uris, CancellationToken cancellation) => LibraryActions.AddToPlaylistAsync(_client, playlistUri, uris, cancellation);
+
+	public Task<Entity?> GetProfileAsync(CancellationToken cancellation) => ProfileQuery.FetchAsync(_client, cancellation);
+
+	public Task<HomeSection[]> GetHomeAsync(CancellationToken cancellation) => HomeQuery.FetchAsync(_client, cancellation);
+
+	public Task<TrackPage> GetTrackPageAsync(string uri, CancellationToken cancellation) => TrackQuery.FetchAsync(_client, uri, cancellation);
+
+	public Task<(Entity[] Artists, Entity[] Tracks)> GetTopContentAsync(CancellationToken cancellation) => TopContentQuery.FetchAsync(_client, cancellation);
+
+	public Task<ArtistPage> GetArtistAsync(string uri, CancellationToken cancellation) => ArtistQuery.FetchAsync(_client, uri, cancellation);
+
 	public Task<LibraryPage> GetLibraryAsync(string[] filters, string? sortOrder, int offset, int limit, CancellationToken cancellation) => LibraryQuery.FetchAsync(_client, filters, sortOrder, offset, limit, cancellation);
 
 	private static TrackSummary? Track(JsonElement track) {

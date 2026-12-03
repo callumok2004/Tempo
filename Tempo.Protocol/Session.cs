@@ -69,21 +69,36 @@ public sealed class Session : ISession, IDisposable
 
 	private async Task RunAsync(CancellationToken cancellation) {
 		try {
-			SetState(SessionState.Connecting);
+			for (int retry = 0; ; retry++) {
+				bool connected = false;
 
-			ApConnection connection = await ConnectAsync(cancellation);
-			_connection = connection;
+				try {
+					SetState(SessionState.Connecting);
 
-			SetState(SessionState.SigningIn);
+					ApConnection connection = await ConnectAsync(cancellation);
+					_connection = connection;
 
-			OAuthToken token = await AcquireTokenAsync(cancellation);
+					SetState(SessionState.SigningIn);
 
-			if (!await LoginAsync(connection, AuthToken, Encoding.UTF8.GetBytes(token.AccessToken), cancellation)) throw new InvalidOperationException(_error ?? "Spotify rejected the sign-in.");
+					OAuthToken token = await AcquireTokenAsync(cancellation);
 
-			_error = null;
-			SetState(SessionState.Connected);
+					if (!await LoginAsync(connection, AuthToken, Encoding.UTF8.GetBytes(token.AccessToken), cancellation)) throw new InvalidOperationException(_error ?? "Spotify rejected the sign-in.");
 
-			await ReceiveLoopAsync(connection, cancellation);
+					_error = null;
+					connected = true;
+					retry = 0;
+					SetState(SessionState.Connected);
+
+					await ReceiveLoopAsync(connection, cancellation);
+				}
+				catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException && !cancellation.IsCancellationRequested && retry < 5) {
+					Log.Write($"Session connection dropped{(connected ? "" : " while connecting")}: {exception.Message}; reconnecting");
+					if (_connection is { } dropped) await dropped.DisposeAsync();
+
+					_connection = null;
+					await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 1 << retry)), cancellation);
+				}
+			}
 		}
 		catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
 		}
@@ -116,10 +131,21 @@ public sealed class Session : ISession, IDisposable
 		return Remember(await OAuthFlow.SignInAsync(_http, cancellation));
 	}
 
+	private readonly SemaphoreSlim _refresh = new(1, 1);
+
 	public async Task<string> GetAccessTokenAsync(CancellationToken cancellation) {
 		if (_token is { } token && token.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return token.AccessToken;
 
-		return (await AcquireTokenAsync(cancellation)).AccessToken;
+		await _refresh.WaitAsync(cancellation);
+
+		try {
+			if (_token is { } fresh && fresh.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return fresh.AccessToken;
+
+			return (await AcquireTokenAsync(cancellation)).AccessToken;
+		}
+		finally {
+			_refresh.Release();
+		}
 	}
 
 	private OAuthToken Remember(OAuthToken token) {

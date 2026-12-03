@@ -25,6 +25,56 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		_window?.Wake();
 	}
 
+	private Action<uint>? _mediaKey;
+
+	public void OnMediaKey(Action<uint> handler) => _mediaKey = handler;
+
+	private static UiHost? s_host;
+	private static nint s_hook;
+
+	[System.Runtime.InteropServices.UnmanagedCallersOnly]
+	private static unsafe nint KeyboardHook(int code, nint wParam, nint lParam) {
+		uint key = *(uint*)lParam;
+
+		if (code < 0 || key < 0xB0 || key > 0xB3 || s_host?._mediaKey is not { } handler) return Win32.CallNextHookEx(s_hook, code, wParam, lParam);
+
+		if (wParam == Win32.WmKeyDown || wParam == Win32.WmSysKeyDown) s_host.Post(() => handler(key));
+
+		return 1;
+	}
+
+	private UiSystem? _ui;
+	private PanelTree? _tree;
+
+	public KeyModifiers GetModifiers() => Modifiers();
+
+	private static KeyModifiers Modifiers() => (Win32.IsKeyDown(Win32.VkControl) ? KeyModifiers.Control : 0) | (Win32.IsKeyDown(Win32.VkShift) ? KeyModifiers.Shift : 0) | (Win32.IsKeyDown(Win32.VkMenu) ? KeyModifiers.Alt : 0);
+
+	public bool IsDebugEnabled(UiDebug debug) => debug switch {
+		UiDebug.PanelTree => _tree?.IsOpen ?? false,
+		UiDebug.Layout => _ui?.VisualizeLayout ?? false,
+		UiDebug.Paint => _ui?.VisualizePaint ?? false,
+		_ => false,
+	};
+
+	public void ToggleDebug(UiDebug debug) {
+		if (_ui is not { } ui) return;
+
+		switch (debug) {
+			case UiDebug.PanelTree:
+				(_tree ??= new PanelTree(ui)).Toggle();
+				break;
+			case UiDebug.Layout:
+				ui.VisualizeLayout = !ui.VisualizeLayout;
+				break;
+			case UiDebug.Paint:
+				ui.VisualizePaint = !ui.VisualizePaint;
+				break;
+		}
+
+		ui.Root.Repaint();
+	}
+
 	public void Minimize() => _window?.Minimize();
 
 	public void ToggleMaximize() => _window?.ToggleMaximize();
@@ -40,6 +90,15 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		using AppWindow window = new("Tempo", 1280, 800, state);
 		_window = window;
 
+		window.Events.HotKey = key => _mediaKey?.Invoke(key);
+		s_host = this;
+
+		unsafe {
+			s_hook = Win32.SetWindowsHookEx(13, &KeyboardHook, Win32.GetModuleHandle(null), 0);
+		}
+
+		if (s_hook == 0) Log.Write("Media key hook failed");
+
 		float scale = window.DpiScale * settings.ZoomFactor;
 
 		renders.Init(window.Handle, window.ClientWidth, window.ClientHeight, window.Dpi, settings.UiFontFamily, settings.UiFontSize, scale);
@@ -48,6 +107,10 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			return Loop(window, root, chrome, settings, scale);
 		}
 		finally {
+			if (s_hook != 0) Win32.UnhookWindowsHookEx(s_hook);
+
+			s_hook = 0;
+			s_host = null;
 			renders.Shutdown();
 			_window = null;
 		}
@@ -72,14 +135,17 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			window.Invalidate(new PixelRect(0, 0, 1, 1));
 		}
 
+		Action<PixelRect>? notePaint = null;
+
 		void Damage(PixelRect rect) {
 			pending.Add(rect);
+			notePaint?.Invoke(rect);
 			RequestFrame();
 		}
 
-		static KeyModifiers Modifiers() => (Win32.IsKeyDown(Win32.VkControl) ? KeyModifiers.Control : 0) | (Win32.IsKeyDown(Win32.VkShift) ? KeyModifiers.Shift : 0) | (Win32.IsKeyDown(Win32.VkMenu) ? KeyModifiers.Alt : 0);
-
 		UiSystem ui = new(Damage, RequestFrame, () => scale, Modifiers) { Fonts = fonts };
+		_ui = ui;
+		notePaint = ui.NotePaint;
 		ui.Root.AddChild(root);
 		root.Dock = DockType.Fill;
 
@@ -253,6 +319,12 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		window.Events.MouseDown += (button, x, y) => ui.InternalMousePressed(button, x, y);
 		window.Events.MouseUp += (button, x, y) => ui.InternalMouseReleased(button, x, y);
 		window.Events.KeyDown += key => ui.InternalKeyCodePressed(key, Modifiers());
+		ui.KeyFallback = (key, modifiers) => {
+			if (key != 0x20 || modifiers != 0 || ui.GetFocus() is not null) return false;
+
+			_mediaKey?.Invoke(0xB3);
+			return true;
+		};
 
 		window.Events.CharacterTyped += character => {
 			if (character < ' ' || character == 0x7F || Win32.IsKeyDown(Win32.VkControl)) return;
