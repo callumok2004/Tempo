@@ -24,6 +24,8 @@ public sealed class TopBar : Panel
 		TextInset = new Thickness(38f, 0f, 56f, 0f),
 	};
 
+	private static readonly Color CloseHover = Color.FromBytes(0xC4, 0x2B, 0x1C);
+
 	private bool _maximized;
 
 	public TopBar(Action openSettings, Action back, Action forward, Action home, Action processes) {
@@ -83,6 +85,21 @@ public sealed class TopBar : Panel
 			Repaint();
 		}
 	}
+
+	private int _hovered = -1;
+
+	private int ControlAt(float x, float y) => y >= 0f && y < Tall && x >= Wide - ControlsWidth ? Math.Min(2, (int)((x - (Wide - ControlsWidth)) / (Lucid.WindowButtonWidth * Scale))) : -1;
+
+	private void SetHovered(int index) {
+		if (index == _hovered) return;
+
+		_hovered = index;
+		Repaint();
+	}
+
+	public override void OnCursorMoved(float x, float y) => SetHovered(ControlAt(x, y));
+
+	public override void OnCursorExited() => SetHovered(-1);
 
 	public WindowHit HitTest(float x, float y) {
 		if (y < 0f || y >= Tall) return WindowHit.Client;
@@ -161,6 +178,12 @@ public sealed class TopBar : Panel
 
 		ReadOnlySpan<string> icons = ["minimize", _maximized ? "restore" : "maximize", "dismiss"];
 
-		for (int i = 0; i < icons.Length; i++) Draw.Icon(painter, icons[i], left + (width * i) + (width / 2f), centreY, 16f * scale, Theme.DescriptionForeground);
+		for (int i = 0; i < icons.Length; i++) {
+			bool hovered = i == _hovered;
+
+			if (hovered) painter.FillRectangle(left + (width * i), ScreenY, width, Tall, i == 2 ? CloseHover : Theme.HoverOverlay);
+
+			Draw.Icon(painter, icons[i], left + (width * i) + (width / 2f), centreY, 16f * scale, hovered ? Theme.Foreground : Theme.DescriptionForeground);
+		}
 	}
 }

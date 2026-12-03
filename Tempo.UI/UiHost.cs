@@ -316,7 +316,9 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			Rescale();
 		};
 
-		window.Events.MouseDown += (button, x, y) => ui.InternalMousePressed(button, x, y);
+		window.Events.MouseHorizontalWheel += (delta, x, y) => ui.InternalMouseHorizontalWheeled(delta, x, y);
+
+		window.Events.MouseDown +=(button, x, y) => ui.InternalMousePressed(button, x, y);
 		window.Events.MouseUp += (button, x, y) => ui.InternalMouseReleased(button, x, y);
 		window.Events.KeyDown += key => ui.InternalKeyCodePressed(key, Modifiers());
 		ui.KeyFallback = (key, modifiers) => {

@@ -48,7 +48,8 @@ public static class CollectionQuery
 		string owner = TryPath(playlist, out JsonElement ownerName, "ownerV2", "data", "name") ? ownerName.GetString() ?? string.Empty : string.Empty;
 		string? image = playlist.TryGetProperty("images", out JsonElement images) && images.TryGetProperty("items", out JsonElement imageItems) && imageItems.GetArrayLength() > 0 ? Largest(imageItems[0]) : null;
 
-		return new Collection(uri, LibraryKind.Playlist, Text(playlist, "name"), StripTags(Text(playlist, "description")), owner, image, total, [.. tracks], null);
+		string ownerUri = TryPath(playlist, out JsonElement ownerLink, "ownerV2", "data", "uri") ? ownerLink.GetString() ?? string.Empty : string.Empty;
+		return new Collection(uri, LibraryKind.Playlist, Text(playlist, "name"), StripTags(Text(playlist, "description")), owner, image, total, [.. tracks], null) { OwnerUris = [ownerUri], OwnerNames = [owner] };
 	}
 
 	private static Collection Album(string uri, JsonElement root) {
@@ -71,7 +72,8 @@ public static class CollectionQuery
 					TimeSpan duration = TimeSpan.FromMilliseconds(TryPath(data, out JsonElement ms, "duration", "totalMilliseconds") ? ms.GetInt64() : 0);
 					bool playable = !TryPath(data, out JsonElement play, "playability", "playable") || play.ValueKind != JsonValueKind.False;
 
-					tracks.Add(new CollectionTrack(trackUri, Text(data, "name"), Artists(data), albumName, uri, cover, duration, null, playable, number > 0 ? number : tracks.Count + 1));
+					(string[] artistUris, string[] artistNames) = ArtistRefs.Read(data);
+					tracks.Add(new CollectionTrack(trackUri, Text(data, "name"), Artists(data), albumName, uri, cover, duration, null, playable, number > 0 ? number : tracks.Count + 1) { ArtistUris = artistUris, ArtistNames = artistNames });
 				}
 			}
 		}
@@ -79,7 +81,8 @@ public static class CollectionQuery
 		string year = TryPath(album, out JsonElement date, "date", "isoString") && DateTimeOffset.TryParse(date.GetString(), out DateTimeOffset released) ? released.Year.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
 		LibraryKind kind = LibraryKind.Album;
 
-		return new Collection(uri, kind, albumName, Text(album, "type"), Artists(album), cover, total, [.. tracks], year);
+		(string[] ownerUris, string[] ownerNames) = ArtistRefs.Read(album);
+		return new Collection(uri, kind, albumName, Text(album, "type"), Artists(album), cover, total, [.. tracks], year) { OwnerUris = ownerUris, OwnerNames = ownerNames };
 	}
 
 	private static Collection LikedSongs(string uri, JsonElement root) {

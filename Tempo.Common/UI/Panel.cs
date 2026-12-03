@@ -372,6 +372,8 @@ public class Panel
 
 	public virtual bool OnMouseWheeled(int delta, float x, float y) => Parent?.OnMouseWheeled(delta, x + X, y + Y) ?? false;
 
+	public virtual bool OnMouseHorizontalWheeled(int delta, float x, float y) => Parent?.OnMouseHorizontalWheeled(delta, x + X, y + Y) ?? false;
+
 	public virtual void OnMouseCaptureLost() { }
 
 	public virtual bool OnKeyCodePressed(uint key, KeyModifiers modifiers) => false;

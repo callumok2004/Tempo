@@ -11,6 +11,15 @@ public static class LibraryQuery
 		using JsonDocument document = await client.QueryAsync("libraryV3", Variables(filters, sortOrder, offset, limit), cancellation);
 
 		JsonElement library = document.RootElement.GetProperty("data").GetProperty("me").GetProperty("libraryV3");
+
+		if (Text(library, "__typename") is { } type && type.EndsWith("Error", StringComparison.Ordinal)) {
+			bool badSort = type == "LibraryInvalidSortOrderIdError" && sortOrder is not null;
+			bool badFilter = type == "LibraryInvalidFilterIdError" && filters.Length > 0;
+
+			if (!badSort && !badFilter) throw new InvalidDataException(type);
+
+			return await FetchAsync(client, badFilter ? [] : filters, badSort ? null : sortOrder, offset, limit, cancellation);
+		}
 		int total = library.TryGetProperty("totalCount", out JsonElement count) ? count.GetInt32() : 0;
 		string? selectedSort = library.TryGetProperty("selectedSortOrder", out JsonElement selected) && selected.ValueKind == JsonValueKind.Object ? selected.GetProperty("id").GetString() : null;
 		List<LibraryItem> items = [];
@@ -48,7 +57,11 @@ public static class LibraryQuery
 
 		List<LibraryOption> options = [];
 
-		foreach (JsonElement option in list.EnumerateArray()) options.Add(new LibraryOption(option.GetProperty("id").GetString() ?? string.Empty, option.GetProperty("name").GetString() ?? string.Empty));
+		foreach (JsonElement option in list.EnumerateArray()) {
+			if (option.GetProperty("id").ValueEquals("Writable")) continue;
+
+			options.Add(new LibraryOption(option.GetProperty("id").GetString() ?? string.Empty, option.GetProperty("name").GetString() ?? string.Empty));
+		}
 
 		return [.. options];
 	}

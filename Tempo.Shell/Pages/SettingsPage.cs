@@ -27,8 +27,13 @@ public sealed class SettingsPage : ScrollPage
 	};
 
 	private string? _keyStatus;
+	private readonly PillButton _clearCache;
+	private long? _cacheSize;
+	private bool _measuring;
 
 	public SettingsPage() {
+		_clearCache = new PillButton("Clear cache", ClearCache);
+		AddChild(_clearCache);
 		AddChild(_key);
 		AddChild(_getKey);
 		AddChild(_crossfade);
@@ -119,8 +124,101 @@ public sealed class SettingsPage : ScrollPage
 
 		y = Row(painter, "Automix / gapless playback", "Play songs back to back with no silence in between.", y, _gapless, audio.Gapless);
 		y = Row(painter, "Normalize volume", "Set the same volume level for all songs.", y, _normalize, audio.Normalize);
+		y += SectionGap * scale;
+
+		y = Section(painter, "Storage", y);
+
+		if (_cacheSize is null && !_measuring) MeasureCache();
+
+		y = Row(painter, "Cache", _cacheSize is { } size ? $"{FormatSize(size)} stored on this PC." : "Calculating...", y, null, false);
+		float pill = 32f * scale;
+		_clearCache.Enabled = _cacheSize is > 0;
+		_clearCache.Place(right - _clearCache.Measure(), y - (RowHeight * scale) + (((RowHeight * scale) - pill) / 2f), pill);
+
+		if (_cacheSize is not null) {
+			ITextFont small = painter.GetUi(13f);
+			float line = 24f * scale;
+
+			for (int i = 0; i < _cacheParts.Length; i++) {
+				if (_cacheParts[i] == 0) continue;
+
+				string label = i < CacheParts.Length ? CacheParts[i].Name : "Other";
+				string value = FormatSize(_cacheParts[i]);
+				painter.Text(small, label, left + (16f * scale), y, line, Theme.DescriptionForeground);
+				painter.Text(small, value, left + (160f * scale), y, line, Theme.Foreground);
+				y += line;
+			}
+		}
+
 		return y + (SectionGap * scale);
 	}
+
+	private static readonly (string Folder, string Name)[] CacheParts = [("images", "Artwork"), (Path.Combine("soloist", "cache"), "Audio"), (Path.Combine("soloist", "data"), "Player data")];
+
+	private long[] _cacheParts = [];
+
+	private static readonly string CacheDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tempo");
+
+	private void MeasureCache() {
+		_measuring = true;
+
+		_ = Task.Run(() => {
+			long size = 0;
+			long[] parts = new long[CacheParts.Length + 1];
+
+			if (Directory.Exists(CacheDirectory)) {
+				foreach (FileInfo file in new DirectoryInfo(CacheDirectory).EnumerateFiles("*", SearchOption.AllDirectories)) {
+					size += file.Length;
+					string relative = Path.GetRelativePath(CacheDirectory, file.FullName);
+					int part = Array.FindIndex(CacheParts, entry => relative.StartsWith(entry.Folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+					parts[part < 0 ? CacheParts.Length : part] += file.Length;
+				}
+			}
+
+			Host.Post(() => {
+				_cacheParts = parts;
+				_cacheSize = size;
+				_measuring = false;
+				Refresh();
+			});
+		});
+	}
+
+	private void ClearCache() {
+		_cacheSize = null;
+		_measuring = true;
+		Refresh();
+
+		_ = Task.Run(() => {
+			foreach (string folder in (ReadOnlySpan<string>)["images", Path.Combine("soloist", "cache")]) {
+				string path = Path.Combine(CacheDirectory, folder);
+
+				if (!Directory.Exists(path)) continue;
+
+				foreach (FileInfo file in new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories)) {
+					try {
+						file.Delete();
+					}
+					catch (IOException) {
+					}
+					catch (UnauthorizedAccessException) {
+					}
+				}
+			}
+
+			Host.Post(() => {
+				_measuring = false;
+				Refresh();
+			});
+		});
+	}
+
+	private static string FormatSize(long bytes) => bytes switch {
+		>= 1L << 30 => $"{bytes / (double)(1L << 30):0.0} GB",
+		>= 1L << 20 => $"{bytes / (double)(1L << 20):0.0} MB",
+		>= 1L << 10 => $"{bytes / 1024d:0} KB",
+		_ => $"{bytes} B",
+	};
 
 	private float QualityChips(AudioSettings audio, float y) {
 		float scale = Scale;

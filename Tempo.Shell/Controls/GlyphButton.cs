@@ -89,7 +89,9 @@ public sealed class GlyphButton : Panel
 
 		if (Fill is { } squareFill && FillRadius is { } corner) {
 			float rounded = (IsCursorOver && FillHoverRadius is { } hover ? hover : corner) * Scale;
-			painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, rounded, IsCursorOver ? squareFill.Over(Theme.HoverOverlay) : squareFill);
+			painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, rounded, squareFill);
+
+			if (IsCursorOver) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, rounded, _pressed ? Theme.PressedOverlay : Theme.HoverOverlay);
 			painter.StrokeRoundedRectangle(ScreenX + (0.5f * Scale), ScreenY + (0.5f * Scale), Wide - Scale, Tall - Scale, rounded, Scale, IsCursorOver ? Theme.CardBorderHover : Theme.CardBorder);
 			Draw.Icon(painter, Icon, centreX, centreY, IconSize * Scale, FillForeground);
 			return;
@@ -97,12 +99,14 @@ public sealed class GlyphButton : Panel
 
 		if (Fill is { } fill) {
 			float grow = _pressed ? 0.96f : IsCursorOver ? 1.04f : 1f;
-			painter.FillCircle(centreX, centreY, radius * grow, _pressed ? Theme.PressedOverlay.Over(fill) : IsCursorOver ? Theme.HoverOverlay.Over(fill) : fill);
+			painter.FillCircle(centreX, centreY, radius * grow, fill);
+
+			if (_pressed || IsCursorOver) painter.FillCircle(centreX, centreY, radius * grow, _pressed ? Theme.PressedOverlay : Theme.HoverOverlay);
 			Draw.Icon(painter, Icon, centreX, centreY, IconSize * Scale, FillForeground);
 			return;
 		}
 
-		if (IsCursorOver) painter.FillCircle(centreX, centreY, radius, _pressed ? Theme.PressedOverlay.Over(Theme.HoverOverlay) : Theme.HoverOverlay);
+		if (IsCursorOver) painter.FillCircle(centreX, centreY, radius, _pressed ? Theme.PressedOverlay : Theme.HoverOverlay);
 
 		Color color = Active ? Theme.Accent : IsCursorOver ? Theme.Foreground : Foreground;
 		Draw.Icon(painter, Icon, centreX, centreY, IconSize * Scale, color);

@@ -308,6 +308,15 @@ public sealed class UiSystem : IUiSystem
 		return target.OnMouseWheeled(delta, x - absX, y - absY);
 	}
 
+	public bool InternalMouseHorizontalWheeled(int delta, float x, float y) {
+		Panel? target = HitTest(x, y);
+
+		if (target is null) return false;
+
+		(float absX, float absY) = target.GetAbsPos();
+		return target.OnMouseHorizontalWheeled(delta, x - absX, y - absY);
+	}
+
 	public void DismissPopups() {
 		for (int i = _popups.Count - 1; i >= 0; i--) {
 			Panel popup = _popups[i].Panel;

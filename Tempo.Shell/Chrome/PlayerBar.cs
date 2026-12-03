@@ -1,6 +1,7 @@
 using Tempo.Common.Render;
 using Tempo.Common.Spotify;
 using Tempo.Common.UI;
+using Tempo.Core;
 using Tempo.Theming;
 using Tempo.UI.Controls;
 
@@ -17,8 +18,7 @@ public sealed class PlayerBar : Panel
 	private const float VolumeStep = 0.05f;
 	private const int TickMs = 250;
 
-	private readonly GlyphButton _hide = new("dismiss", 14f) { Tip = "Hide song" };
-	private readonly GlyphButton _save = new("add-circle", 16f) { Tip = "Add to Liked Songs" };
+	private readonly GlyphButton _save;
 	private readonly GlyphButton _shuffle = new("shuffle", 18f, () => Player.SetShuffle(!Player.GetShuffle())) { Tip = "Enable shuffle" };
 	private readonly GlyphButton _previous = new("previous", 18f, () => Player.Previous()) { Foreground = Theme.Foreground, Tip = "Previous" };
 	private readonly GlyphButton _play = new("play", 22f, () => TogglePlay()) { Foreground = Theme.Foreground, Tip = "Play" };
@@ -45,8 +45,9 @@ public sealed class PlayerBar : Panel
 		_devices = new GlyphButton("devices", SideIcon, () => ContextMenus.Devices(this, _devices!.X, -8f * Scale)) { Tip = "Connect to a device" };
 		_queue = new GlyphButton("queue", SideIcon, toggleQueue) { Tip = "Queue" };
 		_volume = new GlyphButton("volume", SideIcon, ToggleMute) { Tip = "Mute" };
+		_save = new GlyphButton("add-circle", 16f, ToggleSave) { Tip = "Add to Liked Songs" };
 
-		foreach (GlyphButton button in (ReadOnlySpan<GlyphButton>)[_hide, _save, _shuffle, _previous, _play, _next, _repeat, _lyrics, _queue, _devices, _volume, _mini, _fullscreen]) AddChild(button);
+		foreach (GlyphButton button in (ReadOnlySpan<GlyphButton>)[_save, _shuffle, _previous, _play, _next, _repeat, _lyrics, _queue, _devices, _volume, _mini, _fullscreen]) AddChild(button);
 
 		_progress.Changed = value => {
 			if (Player.GetTrack() is { } track) Player.Seek(track.Duration * value);
@@ -63,6 +64,36 @@ public sealed class PlayerBar : Panel
 	private static void TogglePlay() {
 		if (Player.GetState() == PlaybackState.Stopped && Player.GetTrack() is { } track) Player.Play(track.Uri);
 		else Player.TogglePause();
+	}
+
+	private void ToggleSave() {
+		if (Player.GetTrack() is not { } track) return;
+
+		string uri = track.Uri;
+		_saved = !_saved;
+		_ = _saved ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None);
+		Repaint();
+	}
+
+	private void CheckSaved(string uri) {
+		_savedFor = uri;
+		_saved = false;
+
+		_ = Task.Run(async () => {
+			try {
+				bool saved = (await Catalog.AreSavedAsync([uri], CancellationToken.None)) is [true];
+
+				Host.Post(() => {
+					if (_savedFor != uri) return;
+
+					_saved = saved;
+					Repaint();
+				});
+			}
+			catch (Exception exception) {
+				Log.Write($"Saved check: {exception.Message}");
+			}
+		});
 	}
 
 	private void ToggleMute() {
@@ -155,11 +186,12 @@ public sealed class PlayerBar : Panel
 		float limit = _shuffle.X - (32f * scale) - (2f * small) - (10f * scale);
 		_textWidth = MathF.Max(0f, MathF.Min(MeasureText(), limit - textX));
 
-		_hide.SetBounds(textX + _textWidth + (8f * scale), (Tall - small) / 2f, small, small);
-		_save.SetBounds(_hide.X + small + (2f * scale), _hide.Y, small, small);
+		_save.SetBounds(textX + _textWidth + (8f * scale), (Tall - small) / 2f, small, small);
 	}
 
 	private float _textWidth;
+	private bool _saved;
+	private string? _savedFor;
 	private string? _laidOutFor;
 
 	private float MeasureText() {
@@ -218,8 +250,13 @@ public sealed class PlayerBar : Panel
 		_shuffle.Tip = _shuffle.Active ? "Disable shuffle" : "Enable shuffle";
 		_play.Tip = state == PlaybackState.Playing ? "Pause" : "Play";
 		_volume.Tip = Player.GetVolume() <= 0f ? "Unmute" : "Mute";
-		_hide.Visible = track is not null;
 		_save.Visible = track is not null;
+
+		if (track is not null && track.Uri != _savedFor) CheckSaved(track.Uri);
+
+		_save.Icon = _saved ? "saved" : "add-circle";
+		_save.Active = _saved;
+		_save.Tip = _saved ? "Remove from Liked Songs" : "Add to Liked Songs";
 
 		float scale = Scale;
 		float cover = CoverSize * scale;

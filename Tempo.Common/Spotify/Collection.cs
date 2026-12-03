@@ -7,4 +7,9 @@ public sealed record CollectionTrack(string Uri, string Name, string Artists, st
 	public string[] ArtistNames { get; init; } = [];
 }
 
-public sealed record Collection(string Uri, LibraryKind Kind, string Name, string Description, string Owner, string? ImageUrl, int TotalCount, CollectionTrack[] Tracks, string? Year);
+public sealed record Collection(string Uri, LibraryKind Kind, string Name, string Description, string Owner, string? ImageUrl, int TotalCount, CollectionTrack[] Tracks, string? Year)
+{
+	public string[] OwnerNames { get; init; } = [];
+
+	public string[] OwnerUris { get; init; } = [];
+}

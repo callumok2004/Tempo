@@ -55,11 +55,12 @@ public readonly struct Color(float red, float green, float blue, float alpha = 1
 	public Color Over(Color background) {
 		if (A >= 1f) return new Color(R, G, B);
 
-		float inverse = 1f - A;
-		return new Color(
-			(R * A) + (background.R * inverse),
-			(G * A) + (background.G * inverse),
-			(B * A) + (background.B * inverse));
+		float below = background.A * (1f - A);
+		float alpha = A + below;
+
+		if (alpha <= 0f) return new Color(0f, 0f, 0f, 0f);
+
+		return new Color(((R * A) + (background.R * below)) / alpha, ((G * A) + (background.G * below)) / alpha, ((B * A) + (background.B * below)) / alpha, alpha);
 	}
 
 	public Color WithAlpha(float alpha) => new(R, G, B, alpha);

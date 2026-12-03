@@ -13,6 +13,7 @@ public interface IConnect
 
 	JamStatus Jam { get; }
 	void OnJamChanged(Action handler);
+	void OnLibraryChanged(Action handler);
 	Task<JamStatus> RefreshJamAsync(CancellationToken cancellation);
 	Task<bool> StartJamAsync(CancellationToken cancellation);
 	Task<bool> JoinJamAsync(string link, CancellationToken cancellation);

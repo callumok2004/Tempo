@@ -20,11 +20,18 @@ public sealed class MenuItem : Panel
 
 	public static MenuItem Separator() => new(null);
 
-	public string? Label { get; }
+	public string? Label { get; private set; }
 
 	public string? Command { get; }
 
-	public Action? Action { get; }
+	public Action? Action { get; private set; }
+
+	public void Update(string label, Action action) {
+		Label = label;
+		Action = action;
+		Repaint();
+		Parent?.InvalidateLayout();
+	}
 
 	public Menu? Submenu { get; }
 

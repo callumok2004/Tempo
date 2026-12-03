@@ -15,41 +15,75 @@ public static class ContextMenus
 
 	public static void Track(Panel owner, float x, float y, string uri, string[] artistNames, string[] artistUris, string? albumUri) {
 		CancellationTokenSource pending = Begin();
+		Menu playlists = new();
+		FillPlaylists(playlists, uri, _playlists);
+
+		Shared.Clear();
+		Shared.Add(new MenuItem("Add to playlist", submenu: playlists));
+		MenuItem save = Shared.Add(SavedItem(uri, Saved.GetValueOrDefault(uri), "Remove from your Liked Songs", "Save to your Liked Songs"));
+		Shared.Add(new MenuItem("Add to queue", action: () => Player.AddToQueue(uri)));
+		Shared.AddSeparator();
+		AddArtists(artistNames, artistUris);
+
+		if (Navigator.CanOpen(albumUri)) Shared.Add(new MenuItem("Go to album", action: () => Navigator.Open?.Invoke(albumUri!)));
+
+		Shared.AddSeparator();
+		Shared.Add(new MenuItem("Share", submenu: ShareMenu(uri, "Copy Song Link")));
+		Show(owner, x, y);
 
 		_ = Task.Run(async () => {
-			bool saved = false;
-			LibraryOption[] playlists = [];
-
 			try {
 				Task<bool[]> savedTask = Catalog.AreSavedAsync([uri], pending.Token);
 				Task<LibraryOption[]> playlistsTask = Catalog.GetEditablePlaylistsAsync(uri, pending.Token);
-				saved = (await savedTask) is [true];
-				playlists = await playlistsTask;
-			}
-			catch (Exception exception) when (exception is not OperationCanceledException) {
-				Log.Write($"Context menu: {exception.Message}");
+				bool saved = (await savedTask) is [true];
+				LibraryOption[] editable = await playlistsTask;
+
+				Host.Post(() => {
+					Saved[uri] = saved;
+					_playlists = editable;
+
+					if (pending.IsCancellationRequested) return;
+
+					save.Update(saved ? "Remove from your Liked Songs" : "Save to your Liked Songs", SaveAction(uri, saved));
+
+					if (!playlists.IsOpen) FillPlaylists(playlists, uri, editable);
+				});
 			}
 			catch (OperationCanceledException) {
-				return;
 			}
-
-			Host.Post(() => {
-				if (pending.IsCancellationRequested) return;
-
-				Shared.Clear();
-				Shared.Add(new MenuItem("Add to playlist", submenu: PlaylistMenu(uri, playlists)));
-				Shared.Add(saved ? new MenuItem("Remove from your Liked Songs", action: () => Run(Catalog.RemoveAsync([uri], CancellationToken.None))) : new MenuItem("Save to your Liked Songs", action: () => Run(Catalog.SaveAsync([uri], CancellationToken.None))));
-				Shared.Add(new MenuItem("Add to queue", action: () => Player.AddToQueue(uri)));
-				Shared.AddSeparator();
-				AddArtists(artistNames, artistUris);
-
-				if (Navigator.CanOpen(albumUri)) Shared.Add(new MenuItem("Go to album", action: () => Navigator.Open?.Invoke(albumUri!)));
-
-				Shared.AddSeparator();
-				Shared.Add(new MenuItem("Share", submenu: ShareMenu(uri, "Copy Song Link")));
-				Show(owner, x, y);
-			});
+			catch (Exception exception) {
+				Log.Write($"Context menu: {exception.Message}");
+			}
 		});
+	}
+
+	private static readonly Dictionary<string, bool> Saved = [];
+	private static LibraryOption[] _playlists = [];
+
+	private static Action SaveAction(string uri, bool saved) => () => {
+		Saved[uri] = !saved;
+		Run(ToggleSavedAsync(uri, saved));
+	};
+
+	private static async Task ToggleSavedAsync(string uri, bool saved) {
+		await (saved ? Catalog.RemoveAsync([uri], CancellationToken.None) : Catalog.SaveAsync([uri], CancellationToken.None));
+		Host.Post(() => LibraryChanged?.Invoke());
+	}
+
+	private static MenuItem SavedItem(string uri, bool saved, string remove, string add) => new(saved ? remove : add, action: SaveAction(uri, saved));
+
+	private static void FillPlaylists(Menu menu, string uri, LibraryOption[] playlists) {
+		menu.Clear();
+
+		if (playlists.Length == 0) {
+			menu.Add(new MenuItem("Loading..."));
+			return;
+		}
+
+		foreach (LibraryOption playlist in playlists) {
+			string target = playlist.Id;
+			menu.Add(new MenuItem(playlist.Name, action: () => Run(Catalog.AddToPlaylistAsync(target, [uri], CancellationToken.None))));
+		}
 	}
 
 	public static void Entity(Panel owner, float x, float y, Entity entity) {
@@ -67,36 +101,48 @@ public static class ContextMenus
 
 	public static void TrackInfo(Panel owner, float x, float y, TrackInfo track) => Track(owner, x, y, track.Uri, track.Artists, track.ArtistUris, track.AlbumUri);
 
-	public static void Collection(Panel owner, float x, float y, string uri, bool artist) {
+	public static Action? LibraryChanged { get; set; }
+
+	private static async Task PinAsync(string uri, bool pinned) {
+		await Catalog.PinAsync(uri, pinned, CancellationToken.None);
+		Host.Post(() => LibraryChanged?.Invoke());
+	}
+
+	public static void Collection(Panel owner, float x, float y, string uri, bool artist, bool? pinned = null) {
 		CancellationTokenSource pending = Begin();
+		bool album = uri.Contains(":album:", StringComparison.Ordinal);
+		string remove = artist ? "Unfollow" : album ? "Remove from Your Library" : "Remove from profile";
+		string add = artist ? "Follow" : "Add to Your Library";
+		MenuItem? save = null;
+
+		Shared.Clear();
+
+		if (artist || !uri.Contains(":collection", StringComparison.Ordinal)) save = Shared.Add(SavedItem(uri, Saved.GetValueOrDefault(uri), remove, add));
+
+		if (pinned is { } isPinned) Shared.Add(new MenuItem(isPinned ? UnpinLabel(uri, artist, album) : PinLabel(uri, artist, album), action: () => Run(PinAsync(uri, !isPinned))));
+
+		Shared.Add(new MenuItem("Add to queue", action: () => Player.AddToQueue(uri)));
+		Shared.AddSeparator();
+		Shared.Add(new MenuItem("Share", submenu: ShareMenu(uri, artist ? "Copy link to artist" : album ? "Copy Album Link" : "Copy link to playlist")));
+		Show(owner, x, y);
+
+		if (save is null) return;
 
 		_ = Task.Run(async () => {
-			bool saved = false;
-
 			try {
-				saved = (await Catalog.AreSavedAsync([uri], pending.Token)) is [true];
-			}
-			catch (Exception exception) when (exception is not OperationCanceledException) {
-				Log.Write($"Context menu: {exception.Message}");
+				bool saved = (await Catalog.AreSavedAsync([uri], pending.Token)) is [true];
+
+				Host.Post(() => {
+					Saved[uri] = saved;
+
+					if (!pending.IsCancellationRequested) save.Update(saved ? remove : add, SaveAction(uri, saved));
+				});
 			}
 			catch (OperationCanceledException) {
-				return;
 			}
-
-			Host.Post(() => {
-				if (pending.IsCancellationRequested) return;
-
-				bool album = uri.Contains(":album:", StringComparison.Ordinal);
-				Shared.Clear();
-
-				if (artist) Shared.Add(saved ? new MenuItem("Unfollow", action: () => Run(Catalog.RemoveAsync([uri], CancellationToken.None))) : new MenuItem("Follow", action: () => Run(Catalog.SaveAsync([uri], CancellationToken.None))));
-				else if (!uri.Contains(":collection", StringComparison.Ordinal)) Shared.Add(saved ? new MenuItem(album ? "Remove from Your Library" : "Remove from profile", action: () => Run(Catalog.RemoveAsync([uri], CancellationToken.None))) : new MenuItem("Add to Your Library", action: () => Run(Catalog.SaveAsync([uri], CancellationToken.None))));
-
-				Shared.Add(new MenuItem("Add to queue", action: () => Player.AddToQueue(uri)));
-				Shared.AddSeparator();
-				Shared.Add(new MenuItem("Share", submenu: ShareMenu(uri, artist ? "Copy link to artist" : album ? "Copy Album Link" : "Copy link to playlist")));
-				Show(owner, x, y);
-			});
+			catch (Exception exception) {
+				Log.Write($"Context menu: {exception.Message}");
+			}
 		});
 	}
 
@@ -170,21 +216,12 @@ public static class ContextMenus
 		Shared.Add(new MenuItem("Go to artist", submenu: artists));
 	}
 
-	private static Menu PlaylistMenu(string uri, LibraryOption[] playlists) {
-		Menu menu = new();
 
-		if (playlists.Length == 0) {
-			menu.Add(new MenuItem("No playlists"));
-			return menu;
-		}
+	private static string Noun(string uri, bool artist, bool album) => artist ? "artist" : album ? "album" : uri.Contains(":folder:", StringComparison.Ordinal) ? "folder" : "playlist";
 
-		foreach (LibraryOption playlist in playlists) {
-			string target = playlist.Id;
-			menu.Add(new MenuItem(playlist.Name, action: () => Run(Catalog.AddToPlaylistAsync(target, [uri], CancellationToken.None))));
-		}
+	private static string PinLabel(string uri, bool artist, bool album) => $"Pin {Noun(uri, artist, album)}";
 
-		return menu;
-	}
+	private static string UnpinLabel(string uri, bool artist, bool album) => $"Unpin {Noun(uri, artist, album)}";
 
 	private static void Run(Task task) => _ = task.ContinueWith(static failed => Log.Write($"Library action failed: {failed.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
 

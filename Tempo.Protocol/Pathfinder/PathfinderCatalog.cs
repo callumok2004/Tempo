@@ -5,8 +5,19 @@ using Tempo.Common.Spotify;
 
 namespace Tempo.Protocol.Pathfinder;
 
-public sealed class PathfinderCatalog(ISession session) : ICatalog, IDisposable
+public sealed class PathfinderCatalog(ISession session, IContent content) : ICatalog, IDisposable
 {
+	private static bool IsPlaylist(string uri) => uri.StartsWith("spotify:playlist:", StringComparison.Ordinal);
+
+	private async Task ChangeAsync(string[] uris, bool add, CancellationToken cancellation) {
+		string[] playlists = Array.FindAll(uris, IsPlaylist);
+		string[] others = Array.FindAll(uris, static uri => !IsPlaylist(uri));
+
+		if (playlists.Length > 0) await content.ChangeRootlistAsync(playlists, add, cancellation);
+
+		if (others.Length > 0) await (add ? LibraryActions.SaveAsync(_client, others, cancellation) : LibraryActions.RemoveAsync(_client, others, cancellation));
+	}
+
 	private readonly PathfinderClient _client = new(session);
 
 	public async Task<TrackSummary[]> SearchTracksAsync(string query, CancellationToken cancellation) {
@@ -33,13 +44,15 @@ public sealed class PathfinderCatalog(ISession session) : ICatalog, IDisposable
 
 	public Task<Collection> GetCollectionAsync(string uri, int offset, int limit, CancellationToken cancellation) => CollectionQuery.FetchAsync(_client, uri, offset, limit, cancellation);
 
-	public Task SaveAsync(string[] uris, CancellationToken cancellation) => LibraryActions.SaveAsync(_client, uris, cancellation);
+	public Task SaveAsync(string[] uris, CancellationToken cancellation) => ChangeAsync(uris, true, cancellation);
 
-	public Task RemoveAsync(string[] uris, CancellationToken cancellation) => LibraryActions.RemoveAsync(_client, uris, cancellation);
+	public Task RemoveAsync(string[] uris, CancellationToken cancellation) => ChangeAsync(uris, false, cancellation);
 
 	public Task<bool[]> AreSavedAsync(string[] uris, CancellationToken cancellation) => LibraryActions.AreSavedAsync(_client, uris, cancellation);
 
 	public Task<LibraryOption[]> GetEditablePlaylistsAsync(string itemUri, CancellationToken cancellation) => LibraryActions.EditablePlaylistsAsync(_client, itemUri, cancellation);
+
+	public Task PinAsync(string uri, bool pinned, CancellationToken cancellation) => LibraryActions.PinAsync(_client, uri, pinned, cancellation);
 
 	public Task AddToPlaylistAsync(string playlistUri, string[] uris, CancellationToken cancellation) => LibraryActions.AddToPlaylistAsync(_client, playlistUri, uris, cancellation);
 

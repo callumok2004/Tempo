@@ -72,6 +72,28 @@ public sealed class CollectionPage : ScrollPage
 		CancellationTokenSource load = new();
 		Interlocked.Exchange(ref _load, load)?.Cancel();
 
+		_saved = false;
+
+		if (!uri.Contains(":collection", StringComparison.Ordinal)) {
+			_ = Task.Run(async () => {
+				try {
+					bool saved = (await Catalog.AreSavedAsync([uri], load.Token)) is [true];
+
+					Host.Post(() => {
+						if (load.IsCancellationRequested) return;
+
+						_saved = saved;
+						Repaint();
+					});
+				}
+				catch (OperationCanceledException) {
+				}
+				catch (Exception exception) {
+					Tempo.Core.Log.Write($"Collection saved check: {exception.Message}");
+				}
+			});
+		}
+
 		_ = Task.Run(async () => {
 			try {
 				for (int offset = 0; ; offset += PageSize) {
@@ -284,10 +306,36 @@ public sealed class CollectionPage : ScrollPage
 			painter.PopClip();
 		}
 
-		painter.Text(painter.GetUi(13f, strong: true), Meta(collection), textX, metaY, 24f * scale, Theme.Foreground);
+		ITextFont strong = painter.GetUi(14f, strong: true);
+		ITextFont meta = painter.GetUi(14f);
+		float line = 24f * scale;
+		float x = textX;
+		float right = textX + textWidth;
+		string[] names = collection.OwnerNames;
+
+		for (int i = 0; i < names.Length; i++) {
+			if (i > 0) {
+				painter.Text(strong, ", ", x, metaY, line, Theme.Foreground);
+				x += strong.Measure(", ");
+			}
+
+			if (x + strong.Measure(names[i]) > right) break;
+
+			string? target = i < collection.OwnerUris.Length ? collection.OwnerUris[i] : null;
+
+			if (Navigator.CanOpen(target)) x += _kit.Link(names[i], () => Navigator.Open?.Invoke(target!), x, metaY, line, bright: true);
+			else {
+				painter.Text(strong, names[i], x, metaY, line, Theme.Foreground);
+				x += strong.Measure(names[i]);
+			}
+		}
+
+		painter.PushClip(x, screenTop, MathF.Max(0f, right - x), height);
+		painter.Text(meta, names.Length > 0 ? Meta(collection, false) : Meta(collection, true), x, metaY, line, Theme.Foreground);
+		painter.PopClip();
 	}
 
-	private string Meta(Collection collection) {
+	private string Meta(Collection collection, bool withOwner) {
 		TimeSpan total = TimeSpan.Zero;
 
 		foreach (CollectionTrack track in _tracks) total += track.Duration;
@@ -297,7 +345,33 @@ public sealed class CollectionPage : ScrollPage
 		string owner = collection.Kind == LibraryKind.LikedSongs ? Session.GetUsername() ?? string.Empty : collection.Owner;
 		string year = collection.Year is { Length: > 0 } value ? $" • {value}" : string.Empty;
 
-		return $"{owner}{year} • {songs}, {length}";
+		return withOwner ? $"{owner}{year} • {songs}, {length}" : $"{year} • {songs}, {length}";
+	}
+
+	private bool _saved;
+
+	private bool CanSave => _collection is { } collection && collection.Kind is LibraryKind.Album or LibraryKind.Playlist && !(collection.Kind == LibraryKind.Playlist && collection.OwnerUris is [var owner, ..] && Session.GetUsername() is { } user && owner == $"spotify:user:{user}");
+
+	private void ToggleSave() {
+		if (Uri is not { } uri) return;
+
+		_saved = !_saved;
+		bool saved = _saved;
+		Repaint();
+
+		_ = Task.Run(async () => {
+			try {
+				await (saved ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None));
+				Host.Post(() => ContextMenus.LibraryChanged?.Invoke());
+			}
+			catch (Exception exception) {
+				Tempo.Core.Log.Write($"Library save failed: {exception.Message}");
+				Host.Post(() => {
+					_saved = !saved;
+					Repaint();
+				});
+			}
+		});
 	}
 
 	private void PaintActions(float top, float scale) {
@@ -311,6 +385,15 @@ public sealed class CollectionPage : ScrollPage
 		_kit.Glyph("shuffle", static () => Player.SetShuffle(!Player.GetShuffle()), x + size + (12f * scale), centre - (glyph / 2f), glyph).ActiveSource = static () => Player.GetShuffle();
 
 		float moreX = x + size + glyph + (24f * scale);
+
+		if (CanSave) {
+			GlyphButton save = _kit.Glyph("add-circle", ToggleSave, moreX, centre - (glyph / 2f), glyph, 30f);
+			save.IconSource = () => _saved ? "saved" : "add-circle";
+			save.ActiveSource = () => _saved;
+			save.Tip = "Save to Your Library";
+			moreX += glyph + (12f * scale);
+		}
+
 		_kit.Glyph("more", () => {
 			if (Uri is { } uri) ContextMenus.Collection(this, moreX + (glyph / 2f), centre, uri, false);
 		}, moreX, centre - (glyph / 2f), glyph);

@@ -118,8 +118,7 @@ public sealed class TrackRow : Panel
 
 		_links.Clear();
 
-		if (Selected) painter.FillRoundedRectangle(ScreenX, y, Wide, row, 8f * scale, Theme.ListActiveSelectionBackground);
-		else if (hover) painter.FillRoundedRectangle(ScreenX, y, Wide, row, 8f * scale, Theme.ListHoverBackground);
+		if (Selected || hover) painter.FillRoundedRectangle(ScreenX, y + scale, Wide, row - (2f * scale), 8f * scale, Selected ? Theme.ListActiveSelectionBackground : Theme.ListHoverBackground);
 
 		float textX = number;
 

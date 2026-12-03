@@ -8,7 +8,7 @@ namespace Tempo.Protocol.Pathfinder;
 
 public sealed class PathfinderClient(ISession session) : IDisposable
 {
-	private const string Endpoint = "https://api-partner.spotify.com/pathfinder/v1/query";
+	private const string Endpoint = "https://api-partner.spotify.com/pathfinder/v2/query";
 
 	private readonly HttpClient _http = new();
 	private QueryHashes? _hashes;
@@ -20,12 +20,12 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 
 		for (int attempt = 0; ; attempt++) {
 			string hash = await Hashes.GetAsync(operation, cancellation);
-			string extensions = $"{{\"persistedQuery\":{{\"version\":1,\"sha256Hash\":\"{hash}\"}}}}";
-			string url = $"{Endpoint}?operationName={operation}&variables={Uri.EscapeDataString(variables)}&extensions={Uri.EscapeDataString(extensions)}";
+			string body = $"{{\"variables\":{variables},\"operationName\":\"{operation}\",\"extensions\":{{\"persistedQuery\":{{\"version\":1,\"sha256Hash\":\"{hash}\"}}}}}}";
 
-			using HttpRequestMessage request = new(HttpMethod.Get, url);
+			using HttpRequestMessage request = new(HttpMethod.Post, Endpoint);
 			request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await session.GetAccessTokenAsync(cancellation));
 			request.Headers.Add("app-platform", "WebPlayer");
+			request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
 			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
 
@@ -42,7 +42,11 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 			if (elapsed > 1500) Tempo.Core.Log.Write($"Pathfinder {operation}: slow ({elapsed:F0} ms)");
 
 			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
-			return await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+			JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+
+			if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) Tempo.Core.Log.Write($"Pathfinder {operation}: {errors.GetRawText()[..Math.Min(errors.GetRawText().Length, 300)]}");
+
+			return document;
 		}
 	}
 

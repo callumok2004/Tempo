@@ -13,6 +13,7 @@ public interface ICatalog
 	Task RemoveAsync(string[] uris, CancellationToken cancellation);
 	Task<bool[]> AreSavedAsync(string[] uris, CancellationToken cancellation);
 	Task<LibraryOption[]> GetEditablePlaylistsAsync(string itemUri, CancellationToken cancellation);
+	Task PinAsync(string uri, bool pinned, CancellationToken cancellation);
 	Task AddToPlaylistAsync(string playlistUri, string[] uris, CancellationToken cancellation);
 	Task<Entity?> GetProfileAsync(CancellationToken cancellation);
 	Task<HomeSection[]> GetHomeAsync(CancellationToken cancellation);

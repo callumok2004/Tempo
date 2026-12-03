@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
@@ -16,6 +17,8 @@ public sealed class ContentService : IContent, IDisposable
 	private static readonly Func<HttpClient, TrackInfo, CancellationToken, Task<Lyrics?>>[] LyricProviders = [LrcLib.GetAsync, LrcLib.SearchAsync, Netease.GetAsync];
 
 	private readonly ISession _session;
+	private static readonly TimeSpan LyricTimeout = TimeSpan.FromSeconds(4);
+
 	private readonly HttpClient _http = new();
 	private readonly ClientToken _clientToken;
 
@@ -121,8 +124,14 @@ public sealed class ContentService : IContent, IDisposable
 
 	public async Task<Lyrics?> GetLyricsAsync(TrackInfo track, CancellationToken cancellation) {
 		foreach (Func<HttpClient, TrackInfo, CancellationToken, Task<Lyrics?>> provider in LyricProviders) {
+			using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+			timeout.CancelAfter(LyricTimeout);
+
 			try {
-				if (await provider(_http, track, cancellation) is { Lines.Length: > 0 } lyrics) return lyrics;
+				if (await provider(_http, track, timeout.Token) is { Lines.Length: > 0 } lyrics) return lyrics;
+			}
+			catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {
+				Log.Write("Lyrics provider timed out");
 			}
 			catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellation.IsCancellationRequested) {
 				Log.Write($"Lyrics provider failed: {exception.Message}");
@@ -169,6 +178,120 @@ public sealed class ContentService : IContent, IDisposable
 		}
 
 		return [.. uris];
+	}
+
+	public Task MovePlaylistAsync(string uri, string targetUri, bool after, CancellationToken cancellation) {
+		if (!uri.StartsWith("spotify:playlist:", StringComparison.Ordinal) || !targetUri.StartsWith("spotify:playlist:", StringComparison.Ordinal) || uri == targetUri) throw new ArgumentException("Only playlists can be reordered.");
+
+		return SendRootlistAsync("MOV", json => {
+			json.WriteStartObject("mov");
+			json.WriteStartArray("items");
+			PlaylistItem(json, uri);
+			json.WriteEndArray();
+			json.WritePropertyName(after ? "addAfterItem" : "addBeforeItem");
+			PlaylistItem(json, targetUri);
+			json.WriteEndObject();
+		}, cancellation);
+	}
+
+	public Task ChangeRootlistAsync(string[] playlistUris, bool add, CancellationToken cancellation) {
+		if (playlistUris.Length == 0 || !Array.TrueForAll(playlistUris, static uri => uri.StartsWith("spotify:playlist:", StringComparison.Ordinal))) throw new ArgumentException("Only playlists can be added to the rootlist.");
+
+		if (add) {
+			string timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+			return SendRootlistAsync("ADD", json => {
+				json.WriteStartObject("add");
+				json.WriteBoolean("addFirst", true);
+				json.WriteStartArray("items");
+
+				foreach (string uri in playlistUris) {
+					json.WriteStartObject();
+					json.WriteString("uri", uri);
+					json.WriteStartObject("attributes");
+					json.WriteString("timestamp", timestamp);
+					json.WriteStartArray("formatAttributes");
+					json.WriteEndArray();
+					json.WriteStartArray("availableSignals");
+					json.WriteEndArray();
+					json.WriteEndObject();
+					json.WriteEndObject();
+				}
+
+				json.WriteEndArray();
+				json.WriteEndObject();
+			}, cancellation);
+		}
+
+		return SendRootlistAsync("REM", json => {
+			json.WriteStartObject("rem");
+			json.WriteBoolean("itemsAsKey", true);
+			json.WriteStartArray("items");
+
+			foreach (string uri in playlistUris) {
+				json.WriteStartObject();
+				json.WriteString("uri", uri);
+				json.WriteEndObject();
+			}
+
+			json.WriteEndArray();
+			json.WriteEndObject();
+		}, cancellation);
+	}
+
+	private async Task SendRootlistAsync(string kind, Action<Utf8JsonWriter> op, CancellationToken cancellation) {
+		string user = _session.GetUsername() ?? throw new InvalidOperationException("Not signed in.");
+		ArrayBufferWriter<byte> buffer = new();
+
+		using (Utf8JsonWriter json = new(buffer)) {
+			json.WriteStartObject();
+			json.WriteStartArray("deltas");
+			json.WriteStartObject();
+			json.WriteStartArray("ops");
+			json.WriteStartObject();
+			json.WriteString("kind", kind);
+			op(json);
+			json.WriteEndObject();
+			json.WriteEndArray();
+			json.WriteStartObject("info");
+			json.WriteStartObject("source");
+			json.WriteString("client", "WEBPLAYER");
+			json.WriteEndObject();
+			json.WriteEndObject();
+			json.WriteEndObject();
+			json.WriteEndArray();
+			json.WriteBoolean("wantResultingRevisions", false);
+			json.WriteBoolean("wantSyncResult", false);
+			json.WriteStartArray("nonces");
+			json.WriteEndArray();
+			json.WriteEndObject();
+		}
+
+		using HttpRequestMessage request = new(HttpMethod.Post, $"{SpClient}/playlist/v2/user/{Uri.EscapeDataString(user)}/rootlist/changes");
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+		request.Headers.Accept.ParseAdd("application/json");
+		request.Content = new ReadOnlyMemoryContent(buffer.WrittenMemory);
+		request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+
+		if (response.IsSuccessStatusCode) return;
+
+		string text = await response.Content.ReadAsStringAsync(cancellation);
+		Log.Write($"Rootlist {kind}: HTTP {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}");
+		throw new HttpRequestException($"Spotify rejected the library change (HTTP {(int)response.StatusCode}).");
+	}
+
+	private static void PlaylistItem(Utf8JsonWriter json, string uri) {
+		json.WriteStartObject();
+		json.WriteString("uri", uri);
+		json.WriteStartObject("attributes");
+		json.WriteStartArray("formatAttributes");
+		json.WriteEndArray();
+		json.WriteStartArray("availableSignals");
+		json.WriteEndArray();
+		json.WriteEndObject();
+		json.WriteEndObject();
 	}
 
 	private async Task<byte[]> SendAsync(HttpMethod method, string url, byte[]? protobuf, CancellationToken cancellation) {

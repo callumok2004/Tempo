@@ -9,11 +9,26 @@ namespace Tempo.Protocol.Pathfinder;
 public static class LibraryActions
 {
 	public static async Task SaveAsync(PathfinderClient client, string[] uris, CancellationToken cancellation) {
-		using JsonDocument _ = await client.QueryAsync("addToLibrary", $"{{\"libraryItemUris\":{UriArray(uris)},\"interactionId\":null}}", cancellation);
+		using JsonDocument document = await client.QueryAsync("addToLibrary", $"{{\"libraryItemUris\":{UriArray(uris)},\"interactionId\":null}}", cancellation);
+		ThrowOnErrors(document);
 	}
 
 	public static async Task RemoveAsync(PathfinderClient client, string[] uris, CancellationToken cancellation) {
-		using JsonDocument _ = await client.QueryAsync("removeFromLibrary", $"{{\"libraryItemUris\":{UriArray(uris)}}}", cancellation);
+		using JsonDocument document = await client.QueryAsync("removeFromLibrary", $"{{\"libraryItemUris\":{UriArray(uris)}}}", cancellation);
+		ThrowOnErrors(document);
+	}
+
+	private static void ThrowOnErrors(JsonDocument document) {
+		if (document.RootElement.TryGetProperty("errors", out JsonElement errors) && errors.GetArrayLength() > 0) throw new InvalidOperationException(errors[0].TryGetProperty("message", out JsonElement message) ? message.GetString() : "Spotify rejected the change.");
+	}
+
+	public static async Task PinAsync(PathfinderClient client, string uri, bool pinned, CancellationToken cancellation) {
+		string item = JsonSerializer.Serialize(uri, PathfinderJson.Default.String);
+		using JsonDocument document = await client.QueryAsync(pinned ? "pinLibraryItem" : "unpinLibraryItem", $"{{\"pinnableItemUri\":{item}}}", cancellation);
+
+		if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) throw new InvalidOperationException(errors.GetRawText()[..Math.Min(errors.GetRawText().Length, 200)]);
+
+		if (document.RootElement.TryGetProperty("data", out JsonElement data) && data.TryGetProperty("pinItemInLibrary", out JsonElement result) && result.TryGetProperty("__typename", out JsonElement type) && type.GetString() is { } name && name.EndsWith("Error", StringComparison.Ordinal)) throw new InvalidOperationException(name);
 	}
 
 	public static async Task<bool[]> AreSavedAsync(PathfinderClient client, string[] uris, CancellationToken cancellation) {

@@ -16,7 +16,6 @@ public sealed class TrackView : ScrollPage
 	private const int LyricPreview = 12;
 
 	private readonly PageKit _kit;
-	private readonly Links _links;
 	private readonly ControlPool<ArtistTile> _artists;
 	private HeaderImage? _headerImage;
 
@@ -34,7 +33,6 @@ public sealed class TrackView : ScrollPage
 
 	public TrackView(Action<Entity> open) {
 		_kit = new PageKit(this, open);
-		_links = new Links(this);
 		_artists = new ControlPool<ArtistTile>(this, () => new ArtistTile { Open = open });
 	}
 
@@ -116,27 +114,12 @@ public sealed class TrackView : ScrollPage
 		}
 	}
 
-	public override void OnCursorMoved(float x, float y) {
-		base.OnCursorMoved(x, y);
-		_links.Hover(x, y);
-		Cursor = _links.IsHovering ? CursorCode.Hand : CursorCode.Arrow;
-	}
-
-	public override void OnCursorExited() {
-		_links.Exit();
-		base.OnCursorExited();
-	}
-
 	protected override bool OnPagePressed(MouseButton button, float x, float y) {
-		if (button == MouseButton.Left) return _links.Press(x, y);
-
 		if (button != MouseButton.Right || _track is not { } track || y >= ((BannerHeight + ActionsHeight) * Scale) - Scroll) return false;
 
 		ContextMenus.Entity(this, x, y, track.Track);
 		return true;
 	}
-
-	public override bool OnMouseReleased(MouseButton button, float x, float y) => base.OnMouseReleased(button, x, y) || (button == MouseButton.Left && _links.Release(x, y));
 
 	private void ToggleSave() {
 		if (Uri is not { } uri) return;
@@ -159,7 +142,6 @@ public sealed class TrackView : ScrollPage
 		float scale = Scale;
 		_kit.Begin();
 		_artists.Begin();
-		painter.Custom((_, _, _) => _links.Clear());
 
 		if (_track is not { } track) {
 			painter.Text(painter.GetUi(14f), _status ?? string.Empty, _kit.Left, top + _kit.Left, 32f * scale, Theme.DescriptionForeground);
@@ -216,38 +198,62 @@ public sealed class TrackView : ScrollPage
 		painter.Text(title, track.Track.Name, textX, coverY + (cover * 0.18f) + (22f * scale), title.GetLineHeight(), Theme.Foreground);
 		painter.PopClip();
 
-		float metaY = coverY + cover - (24f * scale);
+		float line = 24f * scale;
+		float metaY = coverY + cover - line;
+		float right = Wide - _kit.Left;
 		float x = textX;
-		ITextFont strong = painter.GetUi(13f, strong: true);
-		ITextFont meta = painter.GetUi(13f);
+		ITextFont strong = painter.GetUi(14f, strong: true);
+		ITextFont meta = painter.GetUi(14f);
+		string[] names = track.Track.ArtistNames;
+		string[] uris = track.Track.ArtistUris;
 
 		if (track.ArtistImageUrl is not null) {
-			float avatar = 24f * scale;
-			painter.Image(track.ArtistImageUrl, x, metaY, avatar, avatar, avatar / 2f);
-			x += avatar + (6f * scale);
+			painter.Image(track.ArtistImageUrl, x, metaY, line, line, line / 2f);
+			x += line + (6f * scale);
 		}
 
-		if (track.Track.ArtistNames.Length > 0) x += Link(painter, strong, track.Track.ArtistNames[0], track.Track.ArtistUris[0], x, metaY, 24f * scale);
+		bool clipped = false;
+
+		for (int i = 0; i < names.Length && !clipped; i++) {
+			if (i > 0) clipped = !Separator(painter, meta, ", ", ref x, metaY, line, right);
+
+			if (!clipped) clipped = !HeaderLink(strong, names[i], i < uris.Length ? uris[i] : null, ref x, metaY, line, right, true);
+		}
 
 		foreach (string part in (ReadOnlySpan<string>)[track.AlbumName ?? string.Empty, track.Year, MainView.Format(track.Track.Duration), track.PlayCount > 0 ? track.PlayCount.ToString("N0", CultureInfo.InvariantCulture) : string.Empty]) {
+			if (clipped) break;
+
 			if (part.Length == 0) continue;
 
-			painter.Text(meta, " • ", x, metaY, 24f * scale, Theme.Foreground);
-			x += meta.Measure(" • ");
+			clipped = !Separator(painter, meta, " • ", ref x, metaY, line, right);
 
-			if (part == track.AlbumName) x += Link(painter, meta, part, track.Track.AlbumUri, x, metaY, 24f * scale);
-			else {
-				painter.Text(meta, part, x, metaY, 24f * scale, Theme.Foreground);
-				x += meta.Measure(part);
-			}
+			if (clipped) break;
+
+			if (ReferenceEquals(part, track.AlbumName)) clipped = !HeaderLink(meta, part, track.Track.AlbumUri, ref x, metaY, line, right, false);
+			else clipped = !Separator(painter, meta, part, ref x, metaY, line, right);
 		}
 
 		return top + height;
 	}
 
-	private float Link(Canvas painter, ITextFont font, string text, string? uri, float x, float y, float height) {
-		painter.Custom((target, ox, oy) => _links.Draw(target, font, text, uri, ox + x, oy + y, height, Theme.Foreground));
-		return font.Measure(text);
+	private static bool Separator(Canvas painter, ITextFont font, string text, ref float x, float y, float height, float right) {
+		float width = font.Measure(text);
+
+		if (x + width > right) return false;
+
+		painter.Text(font, text, x, y, height, Theme.Foreground);
+		x += width;
+		return true;
+	}
+
+	private bool HeaderLink(ITextFont font, string text, string? uri, ref float x, float y, float height, float right, bool strong) {
+		if (x + font.Measure(text) > right) return false;
+
+		if (!Navigator.CanOpen(uri)) return Separator(Canvas, font, text, ref x, y, height, right);
+
+		string target = uri!;
+		x += _kit.Link(text, () => Navigator.Open?.Invoke(target), x, y, height, strong: strong, bright: true);
+		return true;
 	}
 
 	private float PaintActions(TrackPage track, float y, float scale) {

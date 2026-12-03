@@ -53,8 +53,31 @@ public sealed class RightSidebar : ScrollPage
 		SetMode(_mode == Mode.NowPlaying ? Mode.Queue : Mode.NowPlaying);
 	}
 
+	private int _signature = -1;
+
+	private static int Signature(TrackInfo? track) {
+		HashCode hash = new();
+		hash.Add(track?.Uri);
+
+		foreach (TrackInfo previous in Player.GetPreviousTracks()) hash.Add(previous.Uri);
+
+		hash.Add('|');
+
+		foreach (TrackInfo upcoming in Player.GetUpcomingTracks()) hash.Add(upcoming.Uri);
+
+		return hash.ToHashCode();
+	}
+
 	public void TrackChanged() {
 		TrackInfo? track = Player.GetTrack();
+		int signature = Signature(track);
+
+		if (signature == _signature) {
+			Repaint();
+			return;
+		}
+
+		_signature = signature;
 
 		if (track is null || track.Uri == _infoFor) {
 			Refresh();

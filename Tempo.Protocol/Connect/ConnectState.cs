@@ -216,6 +216,10 @@ public sealed partial class ConnectState : IConnect, IDisposable
 		}
 	}
 
+	private Action? _libraryChanged;
+
+	public void OnLibraryChanged(Action handler) => _libraryChanged += handler;
+
 	private void HandleMessage(ReadOnlySpan<byte> data) {
 		try {
 			Utf8JsonReader reader = new(data);
@@ -226,7 +230,10 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 			if (root.TryGetProperty("payloads", out JsonElement payloads) && payloads.ValueKind == JsonValueKind.Array && payloads.GetArrayLength() > 0 && payloads[0].ValueKind == JsonValueKind.Object && payloads[0].TryGetProperty("cluster", out JsonElement cluster)) ReadCluster(cluster);
 
-			if (root.TryGetProperty("uri", out JsonElement uri) && uri.GetString() is { } path && path.Contains("social-connect", StringComparison.Ordinal)) _ = RefreshJamAsync(_lifetime.Token);
+			if (!root.TryGetProperty("uri", out JsonElement uri) || uri.GetString() is not { } path) return;
+
+			if (path.Contains("social-connect", StringComparison.Ordinal)) _ = RefreshJamAsync(_lifetime.Token);
+			else if (path.StartsWith("hm://playlist/v2/user/", StringComparison.Ordinal) && path.EndsWith("/rootlist", StringComparison.Ordinal)) _libraryChanged?.Invoke();
 		}
 		catch (JsonException) {
 		}

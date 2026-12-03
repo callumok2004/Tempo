@@ -11,6 +11,9 @@ public sealed class LibraryRow : Panel
 	private const float CoverSize = 48f;
 
 	private bool _pressed;
+	private bool _dragging;
+	private float _pressY;
+	private LibraryItem? _dragItem;
 
 	public LibraryRow() => Cursor = CursorCode.Hand;
 
@@ -20,7 +23,15 @@ public sealed class LibraryRow : Panel
 
 	public override void OnCursorEntered() => Repaint();
 
+	public Func<LibraryItem, bool>? CanDrag { get; set; }
+
+	public Action<LibraryItem, float>? DragMoved { get; set; }
+
+	public Action<LibraryItem>? Dropped { get; set; }
+
 	public override void OnCursorExited() {
+		if (_dragging) return;
+
 		_pressed = false;
 		Repaint();
 	}
@@ -29,24 +40,47 @@ public sealed class LibraryRow : Panel
 		if (Item is not { } item) return false;
 
 		if (button == MouseButton.Right) {
-			ContextMenus.Collection(this, x, y, item.Uri, item.Kind == LibraryKind.Artist);
+			ContextMenus.Collection(this, x, y, item.Uri, item.Kind == LibraryKind.Artist, item.Pinned);
 			return true;
 		}
 
 		if (button != MouseButton.Left) return false;
 
 		_pressed = true;
+		_pressY = y;
+		Ui?.SetMouseCapture(this);
 		Repaint();
 		return true;
+	}
+
+	public override void OnCursorMoved(float x, float y) {
+		if (!_pressed || Item is not { } item) return;
+
+		if (!_dragging) {
+			if (MathF.Abs(y - _pressY) < 6f * Scale || CanDrag?.Invoke(item) != true) return;
+
+			_dragging = true;
+			_dragItem = item;
+			Cursor = CursorCode.SizeNorthSouth;
+		}
+
+		DragMoved?.Invoke(_dragItem!, ScreenY + y);
 	}
 
 	public override bool OnMouseReleased(MouseButton button, float x, float y) {
 		if (!_pressed) return false;
 
+		LibraryItem? dragged = _dragging ? _dragItem : null;
 		_pressed = false;
+		_dragging = false;
+		_dragItem = null;
+		Cursor = CursorCode.Hand;
+		Ui?.SetMouseCapture(null);
 		Repaint();
 
-		if (x >= 0f && y >= 0f && x < Wide && y < Tall && Item is { } item) Open?.Invoke(item);
+		if (dragged is not null) Dropped?.Invoke(dragged);
+		else if (Item is not { } item) return true;
+		else if (x >= 0f && y >= 0f && x < Wide && y < Tall) Open?.Invoke(item);
 
 		return true;
 	}
@@ -57,7 +91,7 @@ public sealed class LibraryRow : Panel
 		float scale = Scale;
 		float cover = CoverSize * scale;
 
-		if (_pressed) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 6f * scale, Theme.ListActiveSelectionBackground);
+		if (_pressed || _dragging) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 6f * scale, Theme.ListActiveSelectionBackground);
 		else if (IsCursorOver) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 6f * scale, Theme.ListHoverBackground);
 
 		float coverX = ScreenX + (8f * scale);
