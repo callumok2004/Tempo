@@ -1,5 +1,6 @@
 using Tempo.Common.Render;
 using Tempo.Common.Spotify;
+using Tempo.Core;
 using Tempo.Theming;
 using Tempo.UI.Controls;
 
@@ -26,6 +27,11 @@ public sealed class SettingsPage : ScrollPage
 		Placeholder = "Paste your Soloist key and press Enter",
 	};
 
+	private readonly Switch _haEnabled = new();
+	private readonly TextEntry _haUrl = new() { Pill = true, FontSize = 13f, Placeholder = "Track webhook URL" };
+	private readonly TextEntry _haWebhook = new() { Pill = true, FontSize = 13f, Placeholder = "Volume webhook URL" };
+
+	private bool _haLoaded;
 	private string? _keyStatus;
 	private readonly PillButton _clearCache;
 	private long? _cacheSize;
@@ -54,6 +60,16 @@ public sealed class SettingsPage : ScrollPage
 			AddChild(chip);
 		}
 
+		AddChild(_haEnabled);
+		AddChild(_haUrl);
+		AddChild(_haWebhook);
+		_haEnabled.Changed = on => {
+			Settings.Current.SetValue("homeAssistant.enabled", on);
+			Refresh();
+		};
+		_haUrl.Submitted = _haUrl.FocusLost = () => Store("homeAssistant.trackWebhook", _haUrl);
+		_haWebhook.Submitted = _haWebhook.FocusLost = () => Store("homeAssistant.volumeWebhook", _haWebhook);
+
 		_key.Submitted = () => {
 			string key = _key.GetString().Trim();
 
@@ -74,6 +90,11 @@ public sealed class SettingsPage : ScrollPage
 		int seconds = (int)MathF.Round(value * MaxCrossfade);
 
 		if (seconds != Current.CrossfadeSeconds) Apply(Current with { CrossfadeSeconds = seconds });
+	}
+
+	private static void Store(string key, TextEntry entry) {
+		string value = entry.GetString().Trim();
+		Settings.Current.SetValue(key, value.Length == 0 ? null : value);
 	}
 
 	private void Apply(AudioSettings settings) {
@@ -125,6 +146,21 @@ public sealed class SettingsPage : ScrollPage
 		y = Row(painter, "Automix / gapless playback", "Play songs back to back with no silence in between.", y, _gapless, audio.Gapless);
 		y = Row(painter, "Normalize volume", "Set the same volume level for all songs.", y, _normalize, audio.Normalize);
 		y += SectionGap * scale;
+
+		y = Section(painter, "Home Assistant", y);
+		bool haOn = Settings.Current.GetBoolean("homeAssistant.enabled") ?? true;
+
+		if (!_haLoaded) {
+			_haLoaded = true;
+			_haUrl.SetText(Settings.Current.GetString("homeAssistant.trackWebhook") ?? string.Empty);
+			_haWebhook.SetText(Settings.Current.GetString("homeAssistant.volumeWebhook") ?? string.Empty);
+		}
+
+		y = Row(painter, "Webhook", "Send the track color and volume to a Home Assistant webhook.", y, _haEnabled, haOn);
+		_haUrl.SetBounds(left, y, entryWidth, entryHeight);
+		y += entryHeight + (8f * scale);
+		_haWebhook.SetBounds(left, y, entryWidth, entryHeight);
+		y += entryHeight + (SectionGap * scale);
 
 		y = Section(painter, "Storage", y);
 

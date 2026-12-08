@@ -1,5 +1,6 @@
 using Tempo.Common.Render;
 using Tempo.Common.UI;
+using Tempo.Shell.Services;
 using Tempo.Theming;
 
 namespace Tempo.Shell.Chrome;
@@ -39,7 +40,10 @@ public sealed class NowPlayingLook(Panel root)
 		Host.Post(() => {
 			if (url != _coverUrl) return;
 
-			if (seed is { } color) Theme.ApplySeed(color);
+			if (seed is { } color) {
+				Theme.ApplySeed(color);
+				HomeAssistant.TrackColor(color);
+			}
 
 			Replace(ref _cover, Renders.DecodeImage(data, CoverDecodeSize));
 			Rebuild();

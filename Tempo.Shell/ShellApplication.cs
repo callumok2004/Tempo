@@ -1,4 +1,5 @@
 using Tempo.Common;
+using Tempo.Shell.Services;
 
 namespace Tempo.Shell;
 
@@ -7,7 +8,10 @@ public sealed class ShellApplication : ITempoApplication
 	public int Run(string[] args) {
 		ShellRoot root = new();
 		Session.OnStateChanged(() => Host.Post(root.SessionChanged));
-		Player.OnChanged(() => Host.Post(root.PlayerChanged));
+		Player.OnChanged(() => {
+			HomeAssistant.Volume(Player.GetVolume());
+			Host.Post(root.PlayerChanged);
+		});
 		Session.Start();
 		return Host.Run(root, root);
 	}
