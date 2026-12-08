@@ -1,43 +1,18 @@
 name: Release
 
 on:
-    push:
-        branches: [master]
-        paths: [Directory.Build.props]
     workflow_dispatch:
+        inputs:
+            version:
+                description: 'Release version (e.g. v1.0.0)'
+                required: true
+                type: string
 
 permissions:
     contents: write
 
-concurrency:
-    group: release
-    cancel-in-progress: false
-
 jobs:
-    check:
-        runs-on: ubuntu-latest
-        outputs:
-            version: ${{ steps.version.outputs.version }}
-            release: ${{ steps.tag.outputs.release }}
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  fetch-depth: 0
-
-            - id: version
-              run: echo "version=$(grep -oPm1 '(?<=<Version>)[^<]+' Directory.Build.props)" >> "$GITHUB_OUTPUT"
-
-            - id: tag
-              run: |
-                  if git rev-parse -q --verify "refs/tags/v${{ steps.version.outputs.version }}" >/dev/null; then
-                      echo "release=false" >> "$GITHUB_OUTPUT"
-                  else
-                      echo "release=true" >> "$GITHUB_OUTPUT"
-                  fi
-
     release:
-        needs: check
-        if: needs.check.outputs.release == 'true'
         runs-on: windows-latest
         steps:
             - uses: actions/checkout@v4
@@ -45,17 +20,15 @@ jobs:
             - uses: actions/setup-dotnet@v4
               with:
                   dotnet-version: 11.0.x
-                  dotnet-quality: preview
 
             - name: Build installer
               shell: pwsh
-              run: ./build-installer.ps1
+              run: ./build-installer.ps1 -Version '${{ inputs.version }}'
 
-            - name: Publish release
-              shell: pwsh
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  $version = '${{ needs.check.outputs.version }}'
-                  $setup = Get-ChildItem artifacts/installer -Filter 'TempoSetup-*.exe' | Select-Object -First 1
-                  gh release create "v$version" $setup.FullName --title "Tempo $version" --generate-notes --target $env:GITHUB_SHA
+            - name: Create release
+              uses: softprops/action-gh-release@v2
+              with:
+                  tag_name: ${{ inputs.version }}
+                  name: ${{ inputs.version }}
+                  files: artifacts/installer/TempoSetup-*.exe
+                  generate_release_notes: true

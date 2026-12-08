@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([string] $Version)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -10,7 +10,7 @@ $assets = Join-Path $installer 'assets'
 $out = Join-Path $root 'artifacts\installer'
 $app = Join-Path $out 'app'
 
-$version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+$version = if ($Version) { $Version.TrimStart('v') } else { ([xml](Get-Content (Join-Path $root 'Directory.Build.props'))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1 }
 if (-not $version) { throw 'No <Version> in Directory.Build.props' }
 
 function Step([string] $text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Path $app | Out-Null
 
 Step "Publishing Tempo $version (self-contained, ReadyToRun)"
 dotnet publish (Join-Path $root 'Tempo.Launcher\Tempo.Launcher.csproj') -c Release -r win-x64 --self-contained true --nologo `
-	-p:PublishReadyToRun=true -p:DebugType=none -p:SatelliteResourceLanguages=en -p:TempoDev=false -o $app
+	-p:PublishReadyToRun=true -p:DebugType=none -p:SatelliteResourceLanguages=en -p:TempoDev=false -p:Version=$version -o $app
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 
 Step 'Compiling installer'

@@ -12,7 +12,7 @@
 
 	<Target Name="AcquireSoloist" BeforeTargets="BeforeBuild">
 		<MakeDir Directories="$(SoloistDirectory)" />
-		<Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='Stop'; $exe='$(SoloistExecutable)'; if ((Test-Path $exe) -and ((Get-Date) - (Get-Item $exe).LastWriteTime).TotalDays -lt $(SoloistMaxAgeDays)) { exit 0 }; Write-Host 'Downloading Spotify Soloist...'; $zip=Join-Path $env:TEMP 'tempo-soloist.zip'; Invoke-WebRequest -Uri 'https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip' -OutFile $zip; Expand-Archive -Path $zip -DestinationPath '$(SoloistDirectory)' -Force; (Get-Item $exe).LastWriteTime = Get-Date; Remove-Item $zip&quot;" />
+		<Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='Stop'; $exe='$(SoloistExecutable)'; if ((Test-Path $exe) -and ((Get-Date) - (Get-Item $exe).LastWriteTime).TotalDays -lt $(SoloistMaxAgeDays)) { exit 0 }; Write-Host 'Downloading Spotify Soloist...'; $zip=Join-Path $env:TEMP 'tempo-soloist.zip'; Invoke-WebRequest -Uri 'https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip' -OutFile $zip; tar -xf $zip -C '$(SoloistDirectory).'; if ($LASTEXITCODE -ne 0) { exit 1 }; (Get-Item $exe).LastWriteTime = Get-Date; Remove-Item $zip&quot;" />
 	</Target>
 
 	<ItemGroup>
