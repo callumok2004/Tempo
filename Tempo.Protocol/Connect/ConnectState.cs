@@ -269,7 +269,11 @@ public sealed partial class ConnectState : IConnect, IDisposable
 	}
 
 	private void ReadCluster(JsonElement cluster) {
-		if (cluster.TryGetProperty("player_state", out JsonElement state) && state.TryGetProperty("session_id", out JsonElement session) && session.GetString() is { Length: > 0 } id) _sessionId = id;
+		if (cluster.TryGetProperty("player_state", out JsonElement state) && state.ValueKind == JsonValueKind.Object) {
+			if (state.TryGetProperty("session_id", out JsonElement session) && session.GetString() is { Length: > 0 } id) _sessionId = id;
+
+			ReadQueue(state);
+		}
 
 		if (!cluster.TryGetProperty("devices", out JsonElement map)) return;
 

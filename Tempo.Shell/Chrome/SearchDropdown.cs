@@ -27,6 +27,8 @@ public sealed class SearchDropdown : Panel
 	private string _query = string.Empty;
 	private string? _status;
 	private int _selected = -1;
+	private float _scroll;
+	private readonly Action<Entity> _remove;
 	private readonly ControlPool<EntityItem> _rows;
 	private readonly LinkButton _clear;
 
@@ -45,11 +47,18 @@ public sealed class SearchDropdown : Panel
 
 		_rows = new ControlPool<EntityItem>(this, () => new EntityItem {
 			Activate = (entity, image) => Activate(entity, image),
+
 			LinkFollowed = () => {
 				Close();
 				Ui?.SetFocus(null);
 			},
 		});
+		_remove = entity => {
+			SearchHistory.Remove(entity);
+			Reposition();
+			InvalidateLayout();
+			Repaint();
+		};
 		_clear = new LinkButton("Clear recent searches", () => {
 			SearchHistory.Clear();
 			Reposition();
@@ -73,6 +82,7 @@ public sealed class SearchDropdown : Panel
 
 		_query = _entry.GetString().Trim();
 		_selected = -1;
+		_scroll = 0f;
 		Reposition();
 		InvalidateLayout();
 		MakePopup();
@@ -86,6 +96,7 @@ public sealed class SearchDropdown : Panel
 	private void TextChanged() {
 		_query = _entry.GetString().Trim();
 		_selected = -1;
+		_scroll = 0f;
 
 		if (_query.Length == 0) {
 			Interlocked.Exchange(ref _search, null)?.Cancel();
@@ -166,6 +177,15 @@ public sealed class SearchDropdown : Panel
 		if (count == 0) return;
 
 		_selected = index < 0 ? count - 1 : index >= count ? 0 : index;
+		float top = 0f;
+
+		for (int i = 0; i < _selected; i++) top += EntityItem.HeightOf(Items[i]);
+
+		float view = Tall - ((HeaderHeight + (Padding * 2f)) * Scale);
+		float height = EntityItem.HeightOf(Items[_selected]);
+
+		if (top < _scroll) _scroll = top;
+		else if (top + height > _scroll + view) _scroll = top + height - view;
 		InvalidateLayout();
 		Repaint();
 	}
@@ -228,19 +248,37 @@ public sealed class SearchDropdown : Panel
 			_clear.SetBounds(Wide - width - left, top, width, HeaderHeight * scale);
 		}
 
-		float y = top + (HeaderHeight * scale);
+		float listTop = top + (HeaderHeight * scale);
+		float body = 0f;
+
+		foreach (Entity entity in items) body += EntityItem.HeightOf(entity);
+
+		_scroll = Math.Clamp(_scroll, 0f, MathF.Max(0f, body - (Tall - listTop - (Padding * scale))));
+		float y = listTop - _scroll;
 		_rows.Begin();
 
 		for (int i = 0; i < items.Count; i++) {
 			float height = EntityItem.HeightOf(items[i]);
-			EntityItem row = _rows.Take();
-			row.Entity = items[i];
-			row.Selected = i == _selected;
-			row.SetBounds(Padding * scale, y, Wide - (Padding * 2f * scale), height);
+
+			if (y + height > listTop && y < Tall) {
+				EntityItem row = _rows.Take();
+				row.Entity = items[i];
+				row.Selected = i == _selected;
+				row.Remove = ShowingHistory ? _remove : null;
+				row.SetBounds(Padding * scale, y, Wide - (Padding * 2f * scale), height);
+			}
+
 			y += height;
 		}
 
 		_rows.End();
+	}
+
+	public override bool OnMouseWheeled(int delta, float x, float y) {
+		_scroll -= delta / 120f * 80f * Scale;
+		InvalidateLayout();
+		Repaint();
+		return true;
 	}
 
 	public override void Paint(IPainter painter) {

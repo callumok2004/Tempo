@@ -10,7 +10,7 @@ namespace Tempo.Shell.Pages;
 public sealed class CollectionPage : ScrollPage
 {
 	private const int PageSize = 100;
-	private const float HeaderHeight = 300f;
+	private const float HeroHeight = 300f;
 	private const float CoverSize = 232f;
 	private const float ActionsHeight = 96f;
 	private const float TableHeaderHeight = 36f;
@@ -175,7 +175,7 @@ public sealed class CollectionPage : ScrollPage
 	}
 
 	protected override bool OnPagePressed(MouseButton button, float x, float y) {
-		if (button != MouseButton.Right || Uri is null || y >= ((HeaderHeight + ActionsHeight) * Scale) - Scroll) return false;
+		if (button != MouseButton.Right || Uri is null || y >= ((HeroHeight + ActionsHeight) * Scale) - Scroll) return false;
 
 		ContextMenus.Collection(this, x, y, Uri, false);
 		return true;
@@ -221,7 +221,7 @@ public sealed class CollectionPage : ScrollPage
 		PaintActions(top, scale);
 
 		float row = TrackRow.Height * scale;
-		float listCardTop = top + ((HeaderHeight + ActionsHeight) * scale);
+		float listCardTop = top + ((HeroHeight + ActionsHeight) * scale);
 		float listCardHeight = (TableHeaderHeight * scale) + (_tracks.Count * row) + (12f * scale);
 		painter.FillRoundedRectangle((12f * scale), listCardTop, Wide - (24f * scale), listCardHeight, Lucid.MediumRadius * scale, Theme.CardBackground);
 		painter.StrokeRoundedRectangle((12.5f * scale), listCardTop + (0.5f * scale), Wide - (25f * scale), listCardHeight - scale, Lucid.MediumRadius * scale, scale, Theme.CardBorder);
@@ -260,7 +260,7 @@ public sealed class CollectionPage : ScrollPage
 
 	private void PaintHeader(Canvas painter, Collection collection, float top, float scale) {
 		float screenTop = top;
-		float height = HeaderHeight * scale;
+		float height = HeroHeight * scale;
 		float inset = 12f * scale;
 		float cardRadius = Lucid.MediumRadius * scale;
 		float cardX = inset;
@@ -377,7 +377,7 @@ public sealed class CollectionPage : ScrollPage
 	private void PaintActions(float top, float scale) {
 		float size = PlaySize * scale;
 		float x = _kit.Left;
-		float y = top + (HeaderHeight * scale) + (((ActionsHeight * scale) - size) / 2f);
+		float y = top + (HeroHeight * scale) + (((ActionsHeight * scale) - size) / 2f);
 		float centre = y + (size / 2f);
 		float glyph = 40f * scale;
 

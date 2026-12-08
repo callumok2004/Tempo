@@ -159,7 +159,7 @@ public sealed class PageKit
 		return card;
 	}
 
-	public float Tracks(IReadOnlyList<TrackItem> items, float y, Action<int> play, Func<int, bool> selected, Action<int> select, float albumAt = -1f, float extraAt = -1f, bool art = true, float? left = null, float? width = null, int first = 0, bool numbers = true, bool durations = true) {
+	public float Tracks(IReadOnlyList<TrackItem> items, float y, Action<int> play, Func<int, bool> selected, Action<int> select, float albumAt = -1f, float extraAt = -1f, bool art = true, float? left = null, float? width = null, int first = 0, bool numbers = true, bool durations = true, Action<int, TrackRow>? configure = null) {
 		float scale = Scale;
 		float row = TrackRow.Height * scale;
 		float inset = 8f * scale;
@@ -184,6 +184,11 @@ public sealed class PageKit
 			track.ExtraX = extraAt >= 0f ? inset + ((area - (inset * 2f)) * extraAt) : -1f;
 			track.Play = _ => play(index);
 			track.Select = _ => select(index);
+			track.QueuedBy = null;
+			track.Remove = null;
+			track.DragMoved = null;
+			track.Dropped = null;
+			configure?.Invoke(i, track);
 			track.SetBounds(x0, rowY, area, row);
 		}
 

@@ -29,11 +29,18 @@ public sealed class RightSidebar : ScrollPage
 	private readonly PageKit _kit;
 	private readonly ControlPool<LinkButton> _tabs;
 	private readonly GlyphButton _close;
+	private readonly ControlPool<LinkButton> _headers;
+	private readonly ControlPool<LinkButton> _from;
+	private readonly List<(string Uid, float Top, float Bottom)> _slots = [];
+	private int _drop = -1;
+	private bool _dropAfter;
 
 	public RightSidebar() {
 		_mode = Enum.TryParse(Layout.GetText("right.mode"), out Mode mode) ? mode : Mode.NowPlaying;
 		_kit = new PageKit(this, static entity => Navigator.Open?.Invoke(entity.Uri));
 		_tabs = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 16f, Underline = false });
+		_headers = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 14f, Underline = false });
+		_from = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 16f });
 		_close = new GlyphButton("dismiss", 16f, () => SetMode(Mode.NowPlaying)) { Tip = "Close" };
 		AddChild(_close);
 	}
@@ -63,8 +70,15 @@ public sealed class RightSidebar : ScrollPage
 
 		hash.Add('|');
 
-		foreach (TrackInfo upcoming in Player.GetUpcomingTracks()) hash.Add(upcoming.Uri);
+		foreach (QueueItem upcoming in Player.GetQueue()) {
+			hash.Add(upcoming.Uid);
+			hash.Add(upcoming.Track.Uri);
+			hash.Add(upcoming.Source);
+			hash.Add(upcoming.QueuedBy);
+		}
 
+		hash.Add(Player.GetContextDescription());
+		hash.Add(Player.IsAutoplaying());
 		return hash.ToHashCode();
 	}
 
@@ -123,8 +137,13 @@ public sealed class RightSidebar : ScrollPage
 		Canvas painter = Canvas;
 		_kit.Begin();
 		_tabs.Begin();
+		_headers.Begin();
+		_from.Begin();
+		_slots.Clear();
 		float bottom = _mode == Mode.NowPlaying ? PaintNowPlaying(painter, top) : PaintQueue(painter, top);
 		_close.Visible = _mode != Mode.NowPlaying;
+		_from.End();
+		_headers.End();
 		_tabs.End();
 		_kit.End();
 		return bottom;
@@ -259,22 +278,138 @@ public sealed class RightSidebar : ScrollPage
 			y = Rows([current], y + (36f * scale), left, width2, -1) + (16f * scale);
 		}
 
-		TrackInfo[] upcoming = Player.GetUpcomingTracks();
+		QueueItem[] all = Player.GetQueue();
+		QueueItem[] queued = Array.FindAll(all, static item => item.Source == QueueSource.Queue);
+		QueueItem[] next = Array.FindAll(all, static item => item.Source != QueueSource.Queue);
+		ITextFont heading = painter.GetUi(16f, strong: true);
 
-		if (upcoming.Length > 0) {
-			painter.Text(painter.GetUi(16f, strong: true), $"Next up ({upcoming.Length})", left, y, 32f * scale, Theme.Foreground);
-			y = Rows(upcoming, y + (36f * scale), left, width2, 0);
+		if (queued.Length > 0) {
+			painter.Text(heading, "Next in queue", left, y, 32f * scale, Theme.Foreground);
+			LinkButton clear = _headers.Take();
+			clear.SetText("Clear queue");
+			clear.Foreground = Theme.DescriptionForeground;
+			clear.Action = static () => ConfirmDialog.Show("Clear queue?", "You can't undo this.", "Clear", static () => Player.ClearQueue());
+			float clearWidth = clear.Measure();
+			clear.Place(left + width2 - clearWidth, y, 32f * scale);
+			y = Rows([.. queued.Select(static item => item.Track)], y + (36f * scale), left, width2, 0, queued) + (16f * scale);
+		}
+
+		if (next.Length > 0) {
+			string? context = Player.GetContextUri();
+			string? description = Player.GetContextDescription() ?? ContextName(context);
+
+			if (description is not null && context is not null && !Player.IsAutoplaying() && next[0].Source != QueueSource.Autoplay) {
+				const string prefix = "Next from: ";
+				painter.Text(heading, prefix, left, y, 32f * scale, Theme.Foreground);
+				LinkButton from = _from.Take();
+				from.SetText(description);
+				from.Foreground = Theme.Foreground;
+				from.Action = () => Navigator.Open?.Invoke(context);
+				from.Place(left + heading.Measure(prefix), y, 32f * scale);
+			}
+			else painter.Text(heading, "Next up", left, y, 32f * scale, Theme.Foreground);
+
+			y = Rows([.. next.Select(static item => item.Track)], y + (36f * scale), left, width2, queued.Length, next);
 		}
 
 		return y;
 	}
 
-	private float Rows(TrackInfo[] tracks, float y, float left, float width, int offset) {
+	private float Rows(TrackInfo[] tracks, float y, float left, float width, int offset, QueueItem[]? queue = null) {
 		TrackItem[] items = [.. tracks.Select(static (track, index) => new TrackItem(track.Uri, track.Name, track.CoverUrl, track.Artists, track.ArtistUris, string.Join(", ", track.Artists), null, track.AlbumUri, null, track.Duration, true, false, index + 1))];
+		JamMember[] members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
+		if (queue is not null) {
+			float row = TrackRow.Height * Scale;
+
+			for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
+		}
+
 		return _kit.Tracks(items, y, index => Playback.Toggle(items[index].Uri), index => offset >= 0 && index + offset == _selected, index => {
 			_selected = index + offset;
 			Refresh();
-		}, left: left, width: width, numbers: false, durations: false);
+		}, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : (index, row) => {
+			QueueItem item = queue[index];
+
+			if (item.Uid.Length == 0) return;
+
+			row.QueuedBy = item.QueuedBy is { } user ? Array.Find(members, member => member.Username == user) : null;
+			row.Remove = _ => Player.RemoveFromQueue(item.Uid);
+			row.DragMoved = (_, screenY) => DragMoved(screenY);
+			row.Dropped = _ => Drop(item.Uid);
+		});
+	}
+
+	private string? _nameFor;
+	private string? _name;
+
+	private string? ContextName(string? context) {
+		if (context is null || !context.StartsWith("spotify:", StringComparison.Ordinal) || context.StartsWith("spotify:internal:", StringComparison.Ordinal)) return null;
+
+		if (context == _nameFor) return _name;
+
+		_nameFor = context;
+		_name = null;
+
+		_ = Task.Run(async () => {
+			try {
+				Collection collection = await Catalog.GetCollectionAsync(context, 0, 1, CancellationToken.None);
+
+				Host.Post(() => {
+					if (_nameFor != context || collection.Name.Length == 0) return;
+
+					_name = collection.Name;
+					_signature = -1;
+					Refresh();
+				});
+			}
+			catch (Exception exception) {
+				Tempo.Core.Log.Write($"Queue context name failed: {exception.Message}");
+			}
+		});
+
+		return null;
+	}
+
+	private void DragMoved(float screenY) {
+		float row = TrackRow.Height * Scale;
+		float local = screenY - ScreenY;
+
+		if (local < row / 2f) Scroll = MathF.Max(0f, Scroll - (row / 4f));
+		else if (local > Tall - (row / 2f)) Scroll += row / 4f;
+
+		float content = local + Scroll;
+		int index = _slots.FindIndex(slot => content >= slot.Top && content < slot.Bottom);
+		bool after = index >= 0 && content - _slots[index].Top >= (_slots[index].Bottom - _slots[index].Top) / 2f;
+
+		if (index == _drop && after == _dropAfter) return;
+
+		_drop = index;
+		_dropAfter = after;
+		Repaint();
+	}
+
+	private void Drop(string uid) {
+		int index = _drop;
+		bool after = _dropAfter;
+		_drop = -1;
+		Repaint();
+
+		if ((uint)index >= (uint)_slots.Count || _slots[index].Uid == uid) return;
+
+		Player.MoveInQueue(uid, _slots[index].Uid, after);
+	}
+
+	public override void PostChildPaint(IPainter painter) {
+		base.PostChildPaint(painter);
+
+		if ((uint)_drop >= (uint)_slots.Count) return;
+
+		float scale = Scale;
+		(string _, float top, float bottom) = _slots[_drop];
+		float y = ScreenY - Scroll + (_dropAfter ? bottom : top);
+		painter.PushClip(ScreenX, ScreenY, Wide, Tall);
+		painter.FillRoundedRectangle(ScreenX + (8f * scale), y - scale, Wide - (16f * scale), 2f * scale, scale, Theme.Accent);
+		painter.PopClip();
 	}
 
 	private static List<string> Wrap(ITextFont font, string text, float width, int maxLines) {

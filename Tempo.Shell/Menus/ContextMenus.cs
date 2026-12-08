@@ -13,7 +13,7 @@ public static class ContextMenus
 
 	public static Action? OpenJam { get; set; }
 
-	public static void Track(Panel owner, float x, float y, string uri, string[] artistNames, string[] artistUris, string? albumUri) {
+	public static void Track(Panel owner, float x, float y, string uri, string[] artistNames, string[] artistUris, string? albumUri, Action? removeFromQueue = null) {
 		CancellationTokenSource pending = Begin();
 		Menu playlists = new();
 		FillPlaylists(playlists, uri, _playlists);
@@ -22,6 +22,9 @@ public static class ContextMenus
 		Shared.Add(new MenuItem("Add to playlist", submenu: playlists));
 		MenuItem save = Shared.Add(SavedItem(uri, Saved.GetValueOrDefault(uri), "Remove from your Liked Songs", "Save to your Liked Songs"));
 		Shared.Add(new MenuItem("Add to queue", action: () => Player.AddToQueue(uri)));
+
+		if (removeFromQueue is not null) Shared.Add(new MenuItem("Remove from queue", action: removeFromQueue));
+
 		Shared.AddSeparator();
 		AddArtists(artistNames, artistUris);
 

@@ -129,7 +129,7 @@ public sealed partial class ProcessTree
 		}
 
 		foreach ((uint id, uint parent) in _all) {
-			if (!_target.Contains(parent) || _target.Contains(id)) continue;
+			if (!_target.Contains(parent) || _target.Contains(id) || Created(id) < Created(parent)) continue;
 
 			_target.Add(id);
 			_found.Add((id, parent, 1));
@@ -158,12 +158,30 @@ public sealed partial class ProcessTree
 			_ = CloseHandle(snapshot);
 		}
 
+		_created.Clear();
+
 		for (int i = 0; i < _found.Count; i++) {
 			(uint current, _, int depth) = _found[i];
 
 			foreach ((uint id, uint parent) in _all)
-				if (parent == current && id != current && !Contains(id)) _found.Insert(i + 1, (id, parent, depth + 1));
+				if (parent == current && id != current && !Contains(id) && Created(id) >= Created(current)) _found.Insert(i + 1, (id, parent, depth + 1));
 		}
+	}
+
+	private readonly Dictionary<uint, long> _created = [];
+
+	private long Created(uint id) {
+		if (_created.TryGetValue(id, out long created)) return created;
+
+		nint process = OpenProcess(QueryLimitedInformation, false, id);
+
+		if (process != 0) {
+			if (!GetProcessTimes(process, out created, out _, out _, out _)) created = 0;
+
+			_ = CloseHandle(process);
+		}
+
+		return _created[id] = created;
 	}
 
 	private bool Contains(uint id) {

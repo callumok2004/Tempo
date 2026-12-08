@@ -30,6 +30,8 @@ public interface IContent
 	Task<ProfilePage> GetProfilePageAsync(string uri, CancellationToken cancellation);
 	Task<Lyrics?> GetLyricsAsync(TrackInfo track, CancellationToken cancellation);
 	Task<string[]> GetAutoplayAsync(string contextUri, string trackUri, CancellationToken cancellation);
+	Task<string[]> GetRootlistAsync(CancellationToken cancellation);
 	Task ChangeRootlistAsync(string[] playlistUris, bool add, CancellationToken cancellation);
+	Task WritePlaybackSettingsAsync(bool gapless, bool crossfade, int crossfadeMs, CancellationToken cancellation);
 	Task MovePlaylistAsync(string uri, string targetUri, bool after, CancellationToken cancellation);
 }

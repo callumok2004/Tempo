@@ -40,6 +40,20 @@ public sealed class TrackRow : Panel
 
 	public Action<TrackRow>? Select { get; set; }
 
+	public JamMember? QueuedBy { get; set; }
+
+	public Action<TrackRow>? Remove { get; set; }
+
+	public Action<TrackRow, float>? DragMoved { get; set; }
+
+	public Action<TrackRow>? Dropped { get; set; }
+
+	private bool _pressed;
+	private bool _dragging;
+	private float _pressY;
+
+	private bool OverQueuedBy(float x, float y) => QueuedBy is not null && x >= Wide - Inset - (32f * Scale) && MathF.Abs(y - (Tall / 2f)) <= 12f * Scale;
+
 	public void Bind(TrackItem item, int index) {
 		if (!ReferenceEquals(item, Item)) _links.Exit();
 
@@ -56,12 +70,28 @@ public sealed class TrackRow : Panel
 
 	public override void OnCursorExited() {
 		_links.Exit();
+		Tooltip.Leave(this);
 		Repaint();
 	}
 
 	public override void OnCursorMoved(float x, float y) {
+		if (_pressed && Item is { } item && DragMoved is { } moved) {
+			if (!_dragging && MathF.Abs(y - _pressY) >= 6f * Scale) {
+				_dragging = true;
+				Cursor = CursorCode.SizeNorthSouth;
+			}
+
+			if (_dragging) {
+				moved(this, ScreenY + y);
+				return;
+			}
+		}
+
 		_links.Hover(x, y);
 		Cursor = _links.IsHovering || OverNumber(x) ? CursorCode.Hand : CursorCode.Arrow;
+
+		if (QueuedBy is { } member && OverQueuedBy(x, y)) Tooltip.Hover(this, $"Queued by {member.Name}");
+		else Tooltip.Leave(this);
 	}
 
 	public override bool OnMousePressed(MouseButton button, float x, float y) {
@@ -69,7 +99,8 @@ public sealed class TrackRow : Panel
 
 		if (button == MouseButton.Right) {
 			Select?.Invoke(this);
-			ContextMenus.Track(this, x, y, item.Uri, item.ArtistNames, item.ArtistUris, item.AlbumUri);
+			Action<TrackRow>? remove = Remove;
+			ContextMenus.Track(this, x, y, item.Uri, item.ArtistNames, item.ArtistUris, item.AlbumUri, remove is null ? null : () => remove(this));
 			return true;
 		}
 
@@ -77,9 +108,19 @@ public sealed class TrackRow : Panel
 
 		if (_links.Press(x, y)) return true;
 
+		if (OverQueuedBy(x, y) && QueuedBy is { } member) {
+			Navigator.Open?.Invoke($"spotify:user:{member.Username}");
+			return true;
+		}
+
 		if (OverNumber(x)) Play?.Invoke(this);
 		else Select?.Invoke(this);
 
+		if (DragMoved is null) return true;
+
+		_pressed = true;
+		_pressY = y;
+		Ui?.SetMouseCapture(this);
 		return true;
 	}
 
@@ -92,6 +133,19 @@ public sealed class TrackRow : Panel
 	}
 
 	public override bool OnMouseReleased(MouseButton button, float x, float y) {
+		if (_pressed) {
+			bool dragged = _dragging;
+			_pressed = false;
+			_dragging = false;
+			Cursor = CursorCode.Arrow;
+			Ui?.SetMouseCapture(null);
+
+			if (dragged) {
+				Dropped?.Invoke(this);
+				return true;
+			}
+		}
+
 		_links.Release(x, y);
 		return true;
 	}
@@ -148,6 +202,13 @@ public sealed class TrackRow : Panel
 
 		float albumX = AlbumX >= 0f ? ScreenX + AlbumX : -1f;
 		float extraX = ExtraX >= 0f ? ScreenX + ExtraX : -1f;
+		if (QueuedBy is { } member) {
+			float avatar = 24f * scale;
+			right -= avatar;
+			Images.Draw(painter, member.ImageUrl, right, y + ((row - avatar) / 2f), avatar, avatar, avatar / 2f, this);
+			right -= 8f * scale;
+		}
+
 		float textRight = (albumX >= 0f ? albumX : extraX >= 0f ? extraX : ShowDuration ? right - (64f * scale) : right) - (16f * scale);
 		bool subtitle = track.ArtistNames.Length > 0 || track.Artists.Length > 0;
 		Color title = current ? Theme.Accent : track.Playable ? Theme.Foreground : unplayable;

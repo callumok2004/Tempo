@@ -28,7 +28,13 @@ public interface IPlayer
 	string? GetContextUri();
 	TrackInfo[] GetPreviousTracks();
 	TrackInfo[] GetUpcomingTracks();
+	QueueItem[] GetQueue();
+	string? GetContextDescription();
+	bool IsAutoplaying();
 	void AddToQueue(string uri);
+	void RemoveFromQueue(string uid);
+	void ClearQueue();
+	void MoveInQueue(string uid, string targetUid, bool after);
 	TimeSpan GetPosition();
 	float GetVolume();
 	string? GetError();

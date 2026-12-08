@@ -32,6 +32,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	public SoloistPlayer(IContent content, IConnect connect) {
 		_content = content;
 		_connect = connect;
+		_connect.OnQueueChanged(Notify);
 	}
 
 	private Process? _process;
@@ -129,7 +130,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				if (await _connect.ExtendAsync(DeviceName, context, tracks, _lifetime.Token)) {
 					_autoplayTracks = tracks;
 					Log.Write($"Soloist: autoplay extended to {tracks.Count} tracks");
-					await SendAsync("get_queue", writer => writer.WriteNumber("limit", 0));
+					RequestQueue();
 				}
 			}
 			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException) {
@@ -178,6 +179,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	public void Next() {
 		if (Redirect("skip_next", null)) return;
 
+		Log.Write($"Soloist: skip_next from {_track?.Uri}");
 		_ = SendAsync("skip_next", null);
 	}
 
@@ -298,7 +300,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		Observe(line);
 
-		if (!line.Contains("] ", StringComparison.Ordinal) || line.Contains(" W [", StringComparison.Ordinal) || line.Contains(" E [", StringComparison.Ordinal)) Log.Write($"soloist: {line}");
+		if (!line.Contains("] ", StringComparison.Ordinal) || line.Contains(" W [", StringComparison.Ordinal) || line.Contains(" E [", StringComparison.Ordinal) || line.Contains("Transition", StringComparison.Ordinal) || line.Contains("reason_end", StringComparison.Ordinal) || line.Contains("next_transition", StringComparison.Ordinal)) Log.Write($"soloist: {line}");
 	}
 
 	private const int LosslessThreshold = 400_000;
@@ -312,7 +314,107 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private string? _resumeUri;
 	private Timer? _restartTimer;
 
-	public AudioSettings GetAudioSettings() => _audio ??= LoadAudioSettings();
+	public AudioSettings GetAudioSettings() => _audio ??= AccountSettings(LoadAudioSettings());
+
+	private const int GaplessField = 9;
+	private const int CrossfadeField = 10;
+	private const int CrossfadeDurationField = 11;
+
+	private static AudioSettings AccountSettings(AudioSettings local) {
+		byte[] data;
+
+		try {
+			data = File.ReadAllBytes(Path.Combine(DataDirectory, "data", "cache", "user_settings"));
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+			return local;
+		}
+
+		ReadOnlySpan<byte> span = data;
+		AudioSettings result = local;
+
+		while (Field(ref span, out int number, out ReadOnlySpan<byte> entry)) {
+			if (number != 1) continue;
+
+			int id = -1;
+			long value = -1;
+
+			while (Field(ref entry, out int inner, out ReadOnlySpan<byte> payload)) {
+				if (inner == 2) id = (int)Varint(ref payload);
+				else if (inner == 3) {
+					while (Field(ref payload, out int kind, out ReadOnlySpan<byte> raw))
+						if (kind is 2 or 3) value = Varint(ref raw);
+				}
+			}
+
+			if (value < 0) continue;
+
+			result = id switch {
+				GaplessField => result with { Gapless = value != 0 },
+				CrossfadeField => result with { Crossfade = value != 0 },
+				CrossfadeDurationField => result with { CrossfadeSeconds = (int)Math.Round(value / 1000.0) },
+				_ => result,
+			};
+		}
+
+		return result;
+	}
+
+	private static bool Field(ref ReadOnlySpan<byte> span, out int number, out ReadOnlySpan<byte> payload) {
+		payload = default;
+		number = 0;
+
+		if (span.IsEmpty) return false;
+
+		long tag = Varint(ref span);
+		number = (int)(tag >> 3);
+
+		switch (tag & 7) {
+			case 0:
+				int start = span.Length;
+				ReadOnlySpan<byte> copy = span;
+				Varint(ref span);
+				payload = copy[..(start - span.Length)];
+				return true;
+			case 2:
+				int length = (int)Varint(ref span);
+
+				if (length < 0 || length > span.Length) return false;
+
+				payload = span[..length];
+				span = span[length..];
+				return true;
+			case 5:
+				if (span.Length < 4) return false;
+
+				span = span[4..];
+				return true;
+			case 1:
+				if (span.Length < 8) return false;
+
+				span = span[8..];
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	private static long Varint(ref ReadOnlySpan<byte> span) {
+		long value = 0;
+		int shift = 0;
+
+		while (!span.IsEmpty && shift < 64) {
+			byte current = span[0];
+			span = span[1..];
+			value |= (long)(current & 0x7F) << shift;
+
+			if ((current & 0x80) == 0) break;
+
+			shift += 7;
+		}
+
+		return value;
+	}
 
 	public void SetAudioSettings(AudioSettings settings) {
 		_audio = settings;
@@ -325,8 +427,21 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		}
 
 		Notify();
-		_restartTimer ??= new Timer(_ => Restart());
+		_restartTimer ??= new Timer(_ => _ = ApplyAsync());
 		_restartTimer.Change(700, Timeout.Infinite);
+	}
+
+	private async Task ApplyAsync() {
+		if (_audio is { } audio) {
+			try {
+				await _content.WritePlaybackSettingsAsync(audio.Gapless, audio.Crossfade, audio.CrossfadeSeconds * 1000, _lifetime.Token);
+			}
+			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) {
+				Log.Write($"Soloist: account playback settings not saved: {exception.Message}");
+			}
+		}
+
+		Restart();
 	}
 
 	private void Restart() {
@@ -557,11 +672,15 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				_active = root.GetProperty("is_active").GetBoolean();
 				break;
 			case "queue_changed":
-				_previous = Entries(root, "previous");
-				TrackInfo[] upcoming = Entries(root, "upcoming");
+				if (Interlocked.Decrement(ref _queueRequests) < 0) {
+					Interlocked.Exchange(ref _queueRequests, 0);
+					RequestQueue();
+					return;
+				}
 
-				if (!IsTruncated(upcoming, _upcoming)) _upcoming = upcoming;
-
+				_previous = [.. Entries(root, "previous").Select(static item => item.Track)];
+				_queue = Entries(root, "upcoming");
+				_upcoming = [.. _queue.Select(static item => item.Track)];
 				RefillAutoplay();
 				break;
 			case "context_changed":
@@ -636,6 +755,62 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	public TrackInfo[] GetUpcomingTracks() => _upcoming;
 
+	private QueueItem[] _queue = [];
+	private int _queueRequests;
+
+	private void RequestQueue() {
+		Interlocked.Increment(ref _queueRequests);
+		_ = SendAsync("get_queue", static writer => writer.WriteNumber("limit", 0));
+	}
+
+	public QueueItem[] GetQueue() {
+		PlayerQueue cluster = _connect.Queue;
+
+		if (cluster.Next.Length == 0) return _queue;
+
+		Dictionary<string, string> queuedBy = [];
+
+		foreach (QueueTrack track in cluster.Next) {
+			if (track.Uid.Length > 0 && track.QueuedBy is { } user) queuedBy[track.Uid] = user;
+		}
+
+		return queuedBy.Count == 0 ? _queue : [.. _queue.Select(item => queuedBy.TryGetValue(item.Uid, out string? user) ? item with { QueuedBy = user } : item)];
+	}
+
+	public string? GetContextDescription() {
+		if (_connect.Queue.ContextDescription is { } description) return description;
+
+		return _context is { } context && (context.EndsWith(":collection", StringComparison.Ordinal) || context.EndsWith(":collection:tracks", StringComparison.Ordinal) || context == "spotify:collection") ? "Liked Songs" : null;
+	}
+
+	public bool IsAutoplaying() => _connect.Queue.CurrentProvider == "autoplay";
+
+	public void RemoveFromQueue(string uid) => EditQueue(tracks => Array.FindIndex(tracks, track => track.Uid == uid) < 0 ? null : Array.FindAll(tracks, track => track.Uid != uid));
+
+	public void ClearQueue() => EditQueue(static tracks => Array.FindAll(tracks, static track => !track.IsQueued));
+
+	public void MoveInQueue(string uid, string targetUid, bool after) => EditQueue(tracks => Move(tracks, uid, targetUid, after));
+
+	private static QueueTrack[]? Move(QueueTrack[] tracks, string uid, string targetUid, bool after) {
+		QueueTrack? moved = Array.Find(tracks, track => track.Uid == uid);
+		QueueTrack? target = Array.Find(tracks, track => track.Uid == targetUid);
+
+		if (moved is null || target is null || ReferenceEquals(moved, target)) return null;
+
+		List<QueueTrack> list = [.. tracks];
+		list.Remove(moved);
+		list.Insert(list.IndexOf(target) + (after ? 1 : 0), target.IsQueued ? moved.AsQueued() : moved);
+		return [.. list];
+	}
+
+	private void EditQueue(Func<QueueTrack[], QueueTrack[]?> edit) => _ = EditQueueAsync(edit);
+
+	private async Task EditQueueAsync(Func<QueueTrack[], QueueTrack[]?> edit) {
+		if (!await _connect.SetQueueAsync(IConnect.LocalDeviceName, edit, _lifetime.Token)) return;
+
+		RequestQueue();
+	}
+
 	public void PlayQueued(string uri) => Play(uri);
 
 	public void AddToQueue(string uri) {
@@ -648,26 +823,24 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_ = SendAsync("add_to_queue", writer => writer.WriteString("uri", uri));
 	}
 
-	private static TrackInfo[] Entries(JsonElement root, string property) {
+	private static QueueItem[] Entries(JsonElement root, string property) {
 		if (!root.TryGetProperty(property, out JsonElement list) || list.ValueKind != JsonValueKind.Array) return [];
 
-		List<TrackInfo> tracks = [];
+		List<QueueItem> items = [];
 
 		foreach (JsonElement entry in list.EnumerateArray()) {
-			if (entry.TryGetProperty("item", out JsonElement item) && ParseItem(item) is { } track) tracks.Add(track);
+			if (!entry.TryGetProperty("item", out JsonElement item) || ParseItem(item) is not { } track) continue;
+
+			string uid = entry.TryGetProperty("uid", out JsonElement id) ? id.GetString() ?? string.Empty : string.Empty;
+			QueueSource source = entry.TryGetProperty("source", out JsonElement kind) ? kind.GetString() switch {
+				"queue" => QueueSource.Queue,
+				"autoplay" => QueueSource.Autoplay,
+				_ => QueueSource.Context,
+			} : QueueSource.Context;
+			items.Add(new QueueItem(track, uid, source, null));
 		}
 
-		return [.. tracks];
-	}
-
-	private static bool IsTruncated(ReadOnlySpan<TrackInfo> incoming, ReadOnlySpan<TrackInfo> current) {
-		if (incoming.Length == 0 || incoming.Length >= current.Length) return false;
-
-		for (int i = 0; i < incoming.Length; i++) {
-			if (incoming[i].Uri != current[i].Uri) return false;
-		}
-
-		return true;
+		return [.. items];
 	}
 
 	private void ApplyContext(JsonElement root) {
@@ -677,7 +850,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private void ApplyItem(JsonElement item) {
 		_track = ParseItem(item);
 
-		if (_track is not null) _ = SendAsync("get_queue", writer => writer.WriteNumber("limit", 0));
+		if (_track is not null) RequestQueue();
 	}
 
 	private static TrackInfo? ParseItem(JsonElement item) {
@@ -738,7 +911,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		IReadOnlyList<string> pages = single || contextUri.Contains(":collection", StringComparison.Ordinal) ? trackUris : [];
 
 		if (await _connect.PlayAsync(DeviceName, contextUri, pages, trackUri, single ? "search" : "your_library", _lifetime.Token)) {
-			await SendAsync("get_queue", writer => writer.WriteNumber("limit", 0));
+			RequestQueue();
 			return;
 		}
 

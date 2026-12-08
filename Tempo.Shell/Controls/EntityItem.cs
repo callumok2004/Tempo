@@ -28,6 +28,10 @@ public sealed class EntityItem : Panel
 
 	public Action? LinkFollowed { get; set; }
 
+	public Action<Entity>? Remove { get; set; }
+
+	private bool OverRemove(float x) => Remove is not null && x >= Wide - (40f * Scale);
+
 	public static float HeightOf(Entity entity) => (entity.Kind == EntityKind.Query ? QueryHeight : Height) * Scale;
 
 	private bool OverImage(float x) => Entity is { Kind: not EntityKind.Query } && x >= 8f * Scale && x <= (8f + ImageSize) * Scale;
@@ -63,6 +67,11 @@ public sealed class EntityItem : Panel
 
 		if (_links.Press(x, y)) return true;
 
+		if (OverRemove(x)) {
+			Remove!(entity);
+			return true;
+		}
+
 		_pressed = true;
 		Repaint();
 		return true;
@@ -96,6 +105,9 @@ public sealed class EntityItem : Panel
 		else if (Selected) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 4f * scale, Theme.ListActiveSelectionBackground);
 		else if (IsCursorOver) painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 4f * scale, Theme.ListHoverBackground);
 
-		EntityRow.Paint(painter, this, entity, ScreenX + (8f * scale), ScreenY, Wide - (16f * scale), Tall, ImageSize * scale, IsCursorOver && _overImage, IsCursorOver, _links);
+		float width = Remove is null ? Wide - (16f * scale) : Wide - (48f * scale);
+		EntityRow.Paint(painter, this, entity, ScreenX + (8f * scale), ScreenY, width, Tall, ImageSize * scale, IsCursorOver && _overImage, IsCursorOver, _links);
+
+		if (Remove is not null && (IsCursorOver || Selected)) Draw.Icon(painter, "dismiss", ScreenX + Wide - (20f * scale), ScreenY + (Tall / 2f), 14f * scale, Theme.DescriptionForeground);
 	}
 }

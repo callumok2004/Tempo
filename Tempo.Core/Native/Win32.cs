@@ -213,6 +213,15 @@ public static unsafe partial class Win32
 	[return: MarshalAs(UnmanagedType.Bool)]
 	public static partial bool DestroyWindow(nint hwnd);
 
+	public static unsafe void DisablePowerThrottling() {
+		uint* state = stackalloc uint[] { 1u, 0x1u | 0x4u, 0u };
+		_ = SetProcessInformation(-1, 4, state, 12u);
+	}
+
+	[LibraryImport(Kernel32, EntryPoint = "SetProcessInformation")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static unsafe partial bool SetProcessInformation(nint process, int infoClass, void* info, uint size);
+
 	[LibraryImport(User32, EntryPoint = "GetMessageW")]
 	public static partial int GetMessage(out Message message, nint hwnd, uint filterMin, uint filterMax);
 

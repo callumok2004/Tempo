@@ -239,6 +239,27 @@ public sealed class ContentService : IContent, IDisposable
 		}, cancellation);
 	}
 
+	public async Task<string[]> GetRootlistAsync(CancellationToken cancellation) {
+		string user = _session.GetUsername() ?? throw new InvalidOperationException("Not signed in.");
+		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/playlist/v2/user/{Uri.EscapeDataString(user)}/rootlist?decorate=revision,length,attributes,timestamp,owner,capabilities");
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+		request.Headers.Accept.ParseAdd("application/json");
+		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+		response.EnsureSuccessStatusCode();
+		using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
+
+		if (!document.RootElement.TryGetProperty("contents", out JsonElement contents) || !contents.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array) return [];
+
+		List<string> uris = [];
+
+		foreach (JsonElement item in items.EnumerateArray()) {
+			if (item.TryGetProperty("uri", out JsonElement uri) && uri.GetString() is { Length: > 0 } value) uris.Add(value);
+		}
+
+		return [.. uris];
+	}
+
 	private async Task SendRootlistAsync(string kind, Action<Utf8JsonWriter> op, CancellationToken cancellation) {
 		string user = _session.GetUsername() ?? throw new InvalidOperationException("Not signed in.");
 		ArrayBufferWriter<byte> buffer = new();
@@ -280,6 +301,21 @@ public sealed class ContentService : IContent, IDisposable
 		string text = await response.Content.ReadAsStringAsync(cancellation);
 		Log.Write($"Rootlist {kind}: HTTP {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}");
 		throw new HttpRequestException($"Spotify rejected the library change (HTTP {(int)response.StatusCode}).");
+	}
+
+	public async Task WritePlaybackSettingsAsync(bool gapless, bool crossfade, int crossfadeMs, CancellationToken cancellation) {
+		ProtoWriter request = new ProtoWriter()
+			.Message(1, new ProtoWriter().Varint(1, 9).Message(2, new ProtoWriter().Varint(2, gapless ? 1ul : 0ul)))
+			.Message(1, new ProtoWriter().Varint(1, 10).Message(2, new ProtoWriter().Varint(2, crossfade ? 1ul : 0ul)))
+			.Message(1, new ProtoWriter().Varint(1, 11).Message(2, new ProtoWriter().Varint(3, (ulong)crossfadeMs)));
+
+		try {
+			await SendAsync(HttpMethod.Post, $"{SpClient}/playback-settings/spotify.playbacksettings.PlaybackSettingsService/WriteUserSettingValue", request.Written.ToArray(), cancellation);
+		}
+		catch (HttpRequestException exception) {
+			Log.Write($"Playback settings write failed: {exception.Message}");
+			throw;
+		}
 	}
 
 	private static void PlaylistItem(Utf8JsonWriter json, string uri) {

@@ -48,7 +48,20 @@ public sealed class PathfinderCatalog(ISession session, IContent content) : ICat
 
 	public Task RemoveAsync(string[] uris, CancellationToken cancellation) => ChangeAsync(uris, false, cancellation);
 
-	public Task<bool[]> AreSavedAsync(string[] uris, CancellationToken cancellation) => LibraryActions.AreSavedAsync(_client, uris, cancellation);
+	public async Task<bool[]> AreSavedAsync(string[] uris, CancellationToken cancellation) {
+		string[] others = Array.FindAll(uris, static uri => !IsPlaylist(uri));
+		bool[] saved = others.Length == 0 ? [] : await LibraryActions.AreSavedAsync(_client, others, cancellation);
+
+		if (others.Length == uris.Length) return saved;
+
+		HashSet<string> rootlist = [.. await content.GetRootlistAsync(cancellation)];
+		bool[] result = new bool[uris.Length];
+		int other = 0;
+
+		for (int i = 0; i < uris.Length; i++) result[i] = IsPlaylist(uris[i]) ? rootlist.Contains(uris[i]) : saved[other++];
+
+		return result;
+	}
 
 	public Task<LibraryOption[]> GetEditablePlaylistsAsync(string itemUri, CancellationToken cancellation) => LibraryActions.EditablePlaylistsAsync(_client, itemUri, cancellation);
 

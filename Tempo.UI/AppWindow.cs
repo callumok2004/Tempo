@@ -256,6 +256,8 @@ public sealed unsafe class AppWindow : IAppWindow, IDisposable
 	public static uint CaretBlinkMs => Win32.GetCaretBlinkTime();
 
 	public static int RunMessageLoop() {
+		Win32.DisablePowerThrottling();
+
 		while (true) {
 			int result = Win32.GetMessage(out Win32.Message message, 0, 0, 0);
 			if (result == 0) return (int)message.WParam;
