@@ -3,7 +3,7 @@
 		<TempoTargetFramework Condition="'$(TempoTargetFramework)'==''">net11.0</TempoTargetFramework>
 		<TargetFramework>$(TempoTargetFramework)</TargetFramework>
 		<LangVersion>preview</LangVersion>
-		<Version>0.1.0</Version>
+		<Version>1.0.0</Version>
 		<TempoDev Condition="'$(TempoDev)'==''">true</TempoDev>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
