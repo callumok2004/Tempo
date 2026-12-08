@@ -209,6 +209,25 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	public void SetShuffle(bool enabled) => _ = SendAsync("set_shuffle", writer => writer.WriteBoolean("enabled", enabled));
 
+	private RepeatMode _repeat;
+
+	public RepeatMode GetRepeat() => _repeat;
+
+	public void SetRepeat(RepeatMode mode) {
+		_repeat = mode;
+		Notify();
+		_ = SendAsync("set_repeat_context", writer => writer.WriteBoolean("enabled", mode != RepeatMode.Off));
+		_ = SendAsync("set_repeat_track", writer => writer.WriteBoolean("enabled", mode == RepeatMode.Track));
+	}
+
+	public void SkipTo(string uid, string uri) => _ = SkipToAsync(uid, uri);
+
+	private async Task SkipToAsync(string uid, string uri) {
+		if (await _connect.SkipToAsync(DeviceName, uid, uri, _lifetime.Token)) return;
+
+		Play(uri);
+	}
+
 	public void SetVolume(float volume) {
 		_volume = Math.Clamp(volume, 0f, 1f);
 		int percent = (int)MathF.Round(_volume * 100f);
@@ -745,8 +764,14 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	}
 
 	private void ApplyOptions(JsonElement root) {
-		if (root.TryGetProperty("options", out JsonElement options) && options.TryGetProperty("shuffle", out JsonElement shuffle)) _shuffle = shuffle.GetBoolean();
+		if (!root.TryGetProperty("options", out JsonElement options) || options.ValueKind != JsonValueKind.Object) return;
+
+		if (options.TryGetProperty("shuffle", out JsonElement shuffle)) _shuffle = shuffle.GetBoolean();
+
+		_repeat = Option(options, "repeat_track") ? RepeatMode.Track : Option(options, "repeat_context") ? RepeatMode.Context : RepeatMode.Off;
 	}
+
+	private static bool Option(JsonElement options, string name) => options.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
 
 	private TrackInfo[] _previous = [];
 	private TrackInfo[] _upcoming = [];
@@ -810,8 +835,6 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		RequestQueue();
 	}
-
-	public void PlayQueued(string uri) => Play(uri);
 
 	public void AddToQueue(string uri) {
 		if (Redirect("add_to_queue", writer => {

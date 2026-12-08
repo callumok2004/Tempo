@@ -23,6 +23,8 @@ public sealed class ArtistView : ScrollPage
 	private int _selected = -1;
 	private bool _expanded;
 	private bool _following;
+	private bool _discographyExpanded;
+	private int _filter = -1;
 
 	public ArtistView(Action<Entity> open) => _kit = new PageKit(this, open);
 
@@ -37,6 +39,8 @@ public sealed class ArtistView : ScrollPage
 		_status = "Loading...";
 		_selected = -1;
 		_expanded = false;
+		_discographyExpanded = false;
+		_filter = -1;
 		ScrollToTop();
 
 		CancellationTokenSource load = new();
@@ -120,7 +124,7 @@ public sealed class ArtistView : ScrollPage
 		float y = PaintHeader(painter, artist, top, scale);
 		y = PaintActions(y, scale);
 		y = PaintPopular(painter, y, scale);
-		y = _kit.Cards(painter, "Discography", null, artist.Releases, y);
+		y = PaintDiscography(painter, artist, y, scale);
 		y = _kit.Cards(painter, "Fans also like", null, artist.RelatedArtists, y);
 		y = _kit.Cards(painter, "Appears On", null, artist.AppearsOn, y);
 		y = _kit.Cards(painter, "Discovered On", null, artist.DiscoveredOn, y);
@@ -196,6 +200,42 @@ public sealed class ArtistView : ScrollPage
 		}
 
 		return y + (16f * scale);
+	}
+
+	private float PaintDiscography(Canvas painter, ArtistPage artist, float y, float scale) {
+		ReadOnlySpan<(string Label, Entity[] Items)> filters = [("Popular releases", artist.Releases), ("Albums", artist.Albums), ("Singles and EPs", artist.Singles), ("Compilations", artist.Compilations)];
+		Entity[] shown = [];
+		float x = _kit.Left;
+		float height = 32f * scale;
+		float titleTop = y;
+
+		y = _kit.Title(painter, "Discography", null, y);
+
+		for (int i = 0; i < filters.Length; i++) {
+			if (filters[i].Items.Length == 0) continue;
+
+			if (_filter == i || (shown.Length == 0 && _filter < 0)) {
+				shown = filters[i].Items;
+				_filter = i;
+			}
+
+			int index = i;
+			x += _kit.Pill(filters[i].Label, () => {
+				_filter = index;
+				Refresh();
+			}, x, y, height, primary: _filter == i) + (8f * scale);
+		}
+
+		if (shown.Length == 0) return titleTop;
+
+		int perRow = _kit.PerRow(_kit.Width);
+
+		if (shown.Length > perRow) _kit.Link(_discographyExpanded ? "Show less" : "Show all", () => {
+			_discographyExpanded = !_discographyExpanded;
+			Refresh();
+		}, Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
+
+		return _kit.Grid(shown, y + height + (16f * scale), _discographyExpanded ? shown.Length : perRow) + (24f * scale);
 	}
 
 	private float PaintAbout(Canvas painter, ArtistPage artist, float y, float scale) {

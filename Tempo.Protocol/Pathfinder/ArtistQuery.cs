@@ -29,7 +29,7 @@ public static class ArtistQuery
 			}
 		}
 
-		return new ArtistPage(uri, name, verified, listeners, followers, header, avatar, biography, [.. top], Releases(artist, "discography", "popularReleasesAlbums", "items"), Grouped(artist, "albums"), Grouped(artist, "singles"), Artists(artist), Releases(artist, "relatedContent", "appearsOn", "items"), Playlists(artist));
+		return new ArtistPage(uri, name, verified, listeners, followers, header, avatar, biography, [.. top], Popular(artist), Grouped(artist, "albums"), Grouped(artist, "singles"), Grouped(artist, "compilations"), Artists(artist), Releases(artist, "relatedContent", "appearsOn", "items"), Playlists(artist));
 	}
 
 	private static ArtistTrack? Track(JsonElement track) {
@@ -59,6 +59,14 @@ public static class ArtistQuery
 		}
 
 		return [.. releases];
+	}
+
+	private static Entity[] Popular(JsonElement artist) {
+		Entity[] popular = Releases(artist, "discography", "popularReleasesAlbums", "items");
+
+		if (!TryPath(artist, out JsonElement latest, "discography", "latest") || latest.ValueKind != JsonValueKind.Object || Album(latest) is not { } newest) return popular;
+
+		return [newest, .. popular.Where(entity => entity.Uri != newest.Uri)];
 	}
 
 	private static Entity[] Grouped(JsonElement artist, string section) => Releases(artist, "discography", section, "items");

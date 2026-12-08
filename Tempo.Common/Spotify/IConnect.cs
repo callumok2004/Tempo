@@ -13,6 +13,7 @@ public interface IConnect
 
 	PlayerQueue Queue { get; }
 	void OnQueueChanged(Action handler);
+	Task<bool> SkipToAsync(string deviceName, string uid, string uri, CancellationToken cancellation);
 	Task<bool> SetQueueAsync(string deviceName, Func<QueueTrack[], QueueTrack[]?> edit, CancellationToken cancellation);
 
 	JamStatus Jam { get; }

@@ -315,6 +315,11 @@ public sealed class RightSidebar : ScrollPage
 		return y;
 	}
 
+	private static void Activate(string uri, QueueItem? item) {
+		if (item is { Uid.Length: > 0 }) Player.SkipTo(item.Uid, item.Track.Uri);
+		else Playback.Toggle(uri);
+	}
+
 	private float Rows(TrackInfo[] tracks, float y, float left, float width, int offset, QueueItem[]? queue = null) {
 		TrackItem[] items = [.. tracks.Select(static (track, index) => new TrackItem(track.Uri, track.Name, track.CoverUrl, track.Artists, track.ArtistUris, string.Join(", ", track.Artists), null, track.AlbumUri, null, track.Duration, true, false, index + 1))];
 		JamMember[] members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
@@ -324,7 +329,7 @@ public sealed class RightSidebar : ScrollPage
 			for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
 		}
 
-		return _kit.Tracks(items, y, index => Playback.Toggle(items[index].Uri), index => offset >= 0 && index + offset == _selected, index => {
+		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]),index => offset >= 0 && index + offset == _selected, index => {
 			_selected = index + offset;
 			Refresh();
 		}, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : (index, row) => {

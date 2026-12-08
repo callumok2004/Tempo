@@ -44,6 +44,42 @@ public sealed partial class ConnectState
 		_queueChanged?.Invoke();
 	}
 
+	public async Task<bool> SkipToAsync(string deviceName, string uid, string uri, CancellationToken cancellation) {
+		try {
+			await EnsureRegisteredAsync(cancellation);
+
+			if (!_devices.TryGetValue(deviceName, out string? target)) return false;
+
+			ArrayBufferWriter<byte> buffer = new(512);
+
+			using (Utf8JsonWriter writer = new(buffer)) {
+				writer.WriteStartObject();
+				writer.WriteStartObject("command");
+				writer.WriteString("endpoint", "skip_next");
+				writer.WriteStartObject("track");
+				writer.WriteString("uri", uri);
+
+				if (uid.Length > 0) writer.WriteString("uid", uid);
+
+				writer.WriteEndObject();
+				writer.WriteEndObject();
+				writer.WriteEndObject();
+			}
+
+			using HttpRequestMessage request = await CreateAsync(HttpMethod.Post, $"{Endpoint}/v1/player/command/from/{_deviceId}/to/{target}", buffer.WrittenSpan.ToArray(), cancellation);
+			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+
+			if (response.IsSuccessStatusCode) return true;
+
+			Log.Write($"Connect: skip_to {(int)response.StatusCode} {await Snippet(response, cancellation)}");
+			return false;
+		}
+		catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or OperationCanceledException or InvalidDataException) {
+			Log.Write($"Connect: skip_to failed: {exception.Message}");
+			return false;
+		}
+	}
+
 	public async Task<bool> SetQueueAsync(string deviceName, Func<QueueTrack[], QueueTrack[]?> edit, CancellationToken cancellation) {
 		try {
 			await EnsureRegisteredAsync(cancellation);

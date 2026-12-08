@@ -23,7 +23,7 @@ public sealed class PlayerBar : Panel
 	private readonly GlyphButton _previous = new("previous", 18f, () => Player.Previous()) { Foreground = Theme.Foreground, Tip = "Previous" };
 	private readonly GlyphButton _play = new("play", 22f, () => TogglePlay()) { Foreground = Theme.Foreground, Tip = "Play" };
 	private readonly GlyphButton _next = new("next", 18f, () => Player.Next()) { Foreground = Theme.Foreground, Tip = "Next" };
-	private readonly GlyphButton _repeat = new("repeat", 18f) { Tip = "Enable repeat" };
+	private readonly GlyphButton _repeat = new("repeat", 18f, static () => Player.SetRepeat(Player.GetRepeat() switch { RepeatMode.Off => RepeatMode.Context, RepeatMode.Context => RepeatMode.Track, _ => RepeatMode.Off })) { Tip = "Enable repeat" };
 	private readonly GlyphButton _lyrics;
 	private readonly GlyphButton _queue;
 	private readonly GlyphButton _devices;
@@ -248,6 +248,10 @@ public sealed class PlayerBar : Panel
 		_volume.Icon = Player.GetVolume() <= 0f ? "mute" : "volume";
 		_shuffle.Active = Player.GetShuffle();
 		_shuffle.Tip = _shuffle.Active ? "Disable shuffle" : "Enable shuffle";
+		RepeatMode repeat = Player.GetRepeat();
+		_repeat.Active = repeat != RepeatMode.Off;
+		_repeat.Icon = repeat == RepeatMode.Track ? "repeat-one" : "repeat";
+		_repeat.Tip = repeat switch { RepeatMode.Off => "Enable repeat", RepeatMode.Context => "Enable repeat one", _ => "Disable repeat" };
 		_play.Tip = state == PlaybackState.Playing ? "Pause" : "Play";
 		_volume.Tip = Player.GetVolume() <= 0f ? "Unmute" : "Mute";
 		_save.Visible = track is not null;

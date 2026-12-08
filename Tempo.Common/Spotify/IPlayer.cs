@@ -8,6 +8,13 @@ public enum PlaybackState : byte
 	Paused,
 }
 
+public enum RepeatMode : byte
+{
+	Off,
+	Context,
+	Track
+}
+
 public interface IPlayer
 {
 	void Play(string uri);
@@ -16,6 +23,7 @@ public interface IPlayer
 	void Next();
 	void Previous();
 	void SetShuffle(bool enabled);
+	void SetRepeat(RepeatMode mode);
 	void Stop();
 	void Seek(TimeSpan position);
 	void SetVolume(float volume);
@@ -32,6 +40,7 @@ public interface IPlayer
 	string? GetContextDescription();
 	bool IsAutoplaying();
 	void AddToQueue(string uri);
+	void SkipTo(string uid, string uri);
 	void RemoveFromQueue(string uid);
 	void ClearQueue();
 	void MoveInQueue(string uid, string targetUid, bool after);
@@ -42,6 +51,7 @@ public interface IPlayer
 	string? GetQuality();
 	AudioSettings GetAudioSettings();
 	bool GetShuffle();
+	RepeatMode GetRepeat();
 
 	void OnChanged(Action handler);
 }
