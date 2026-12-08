@@ -214,10 +214,16 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	public RepeatMode GetRepeat() => _repeat;
 
 	public void SetRepeat(RepeatMode mode) {
+		RepeatMode previous = _repeat;
 		_repeat = mode;
 		Notify();
-		_ = SendAsync("set_repeat_context", writer => writer.WriteBoolean("enabled", mode != RepeatMode.Off));
-		_ = SendAsync("set_repeat_track", writer => writer.WriteBoolean("enabled", mode == RepeatMode.Track));
+		_ = ApplyRepeatAsync(previous, mode);
+	}
+
+	private async Task ApplyRepeatAsync(RepeatMode previous, RepeatMode mode) {
+		if ((previous == RepeatMode.Track) != (mode == RepeatMode.Track)) await SendAsync("set_repeat_track", writer => writer.WriteBoolean("enabled", mode == RepeatMode.Track));
+
+		if ((previous != RepeatMode.Off) != (mode != RepeatMode.Off)) await SendAsync("set_repeat_context", writer => writer.WriteBoolean("enabled", mode != RepeatMode.Off));
 	}
 
 	public void SkipTo(string uid, string uri) => _ = SkipToAsync(uid, uri);
@@ -699,6 +705,9 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 				_previous = [.. Entries(root, "previous").Select(static item => item.Track)];
 				_queue = Entries(root, "upcoming");
+
+				if (_track is { } playing) _queue = Array.FindAll(_queue, item => item.Source == QueueSource.Queue || item.Track.Uri != playing.Uri);
+
 				_upcoming = [.. _queue.Select(static item => item.Track)];
 				RefillAutoplay();
 				break;
@@ -768,10 +777,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		if (options.TryGetProperty("shuffle", out JsonElement shuffle)) _shuffle = shuffle.GetBoolean();
 
-		_repeat = Option(options, "repeat_track") ? RepeatMode.Track : Option(options, "repeat_context") ? RepeatMode.Context : RepeatMode.Off;
+		if (options.TryGetProperty("repeat", out JsonElement repeat) && repeat.ValueKind == JsonValueKind.String) _repeat = repeat.GetString() switch { "track" => RepeatMode.Track, "context" => RepeatMode.Context, _ => RepeatMode.Off };
 	}
-
-	private static bool Option(JsonElement options, string name) => options.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
 
 	private TrackInfo[] _previous = [];
 	private TrackInfo[] _upcoming = [];
