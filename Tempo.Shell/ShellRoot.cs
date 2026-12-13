@@ -200,7 +200,11 @@ public sealed class ShellRoot : Panel, IWindowChrome
 	}
 
 	private void Navigate(Route route) {
-		if (route == _route) return;
+		if (route == _route) {
+			if (route.Kind == RouteKind.Home) _main.Reload();
+
+			return;
+		}
 
 		_back.Push(_route);
 		_forward.Clear();
@@ -240,6 +244,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_search.Visible = route.Kind == RouteKind.Search;
 
 		switch (route.Kind) {
+			case RouteKind.Home:
+				_main.Reload();
+				break;
 			case RouteKind.Search:
 				_search.Search(route.Argument ?? string.Empty);
 				break;

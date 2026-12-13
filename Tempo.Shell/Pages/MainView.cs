@@ -18,17 +18,26 @@ public sealed class MainView : ScrollPage
 
 	public static string Format(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : $"{(int)time.TotalMinutes}:{time.Seconds:00}";
 
-	public void Load() {
-		if (_loading || _sections.Length > 0 || Session.GetState() != SessionState.Connected) return;
+	public void Reload() {
+		_stale = true;
+		Load();
+	}
 
+	private bool _stale;
+
+	public void Load() {
+		if (_loading || (_sections.Length > 0 && !_stale) || Session.GetState() != SessionState.Connected) return;
+
+		_stale = false;
 		_loading = true;
-		_status = "Loading...";
+
+		if (_sections.Length == 0) _status = "Loading...";
 
 		_ = Task.Run(async () => {
 			try {
 				HomeSection[] sections = await Catalog.GetHomeAsync(CancellationToken.None);
 				HomeSection[] kept = [.. sections
-					.Where(section => section.Title.StartsWith("Recent", StringComparison.OrdinalIgnoreCase) || section.Title.StartsWith("Jump back in", StringComparison.OrdinalIgnoreCase) || section.Title.StartsWith("Made For", StringComparison.OrdinalIgnoreCase))
+					.Where(section => section.Title.StartsWith("Recent", StringComparison.OrdinalIgnoreCase) || section.Title.StartsWith("Jump back in", StringComparison.OrdinalIgnoreCase) || (section.Title.StartsWith("Made For", StringComparison.OrdinalIgnoreCase) && !section.Title.Equals("Made for you", StringComparison.OrdinalIgnoreCase)))
 					.GroupBy(section => section.Title, StringComparer.OrdinalIgnoreCase)
 					.Select(group => new HomeSection(group.Key, [.. group.SelectMany(section => section.Items).DistinctBy(entity => entity.Uri)]))];
 

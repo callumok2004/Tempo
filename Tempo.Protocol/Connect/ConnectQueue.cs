@@ -40,6 +40,8 @@ public sealed partial class ConnectState
 
 		string? description = state.TryGetProperty("context_metadata", out JsonElement context) && context.ValueKind == JsonValueKind.Object && Text(context, "context_description") is { Length: > 0 } text ? text : null;
 		string? provider = state.TryGetProperty("track", out JsonElement current) && current.ValueKind == JsonValueKind.Object && Text(current, "provider") is { Length: > 0 } source ? source : null;
+
+		if (current.ValueKind == JsonValueKind.Object && current.TryGetProperty("metadata", out JsonElement playing) && playing.ValueKind == JsonValueKind.Object && Text(playing, "lexicon_set_type") == "your_dj") description = string.Join(" • ", new[] { Text(playing, "station_title"), Text(playing, "station_subtitle") }.Where(static part => part.Length > 0)) is { Length: > 0 } station ? station : description;
 		_queue = new PlayerQueue(Text(state, "queue_revision"), description, provider, [.. tracks]);
 		_queueChanged?.Invoke();
 	}

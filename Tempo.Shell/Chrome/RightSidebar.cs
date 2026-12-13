@@ -79,6 +79,7 @@ public sealed class RightSidebar : ScrollPage
 
 		hash.Add(Player.GetContextDescription());
 		hash.Add(Player.IsAutoplaying());
+		hash.Add(Player.IsDj());
 		return hash.ToHashCode();
 	}
 
@@ -273,6 +274,11 @@ public sealed class RightSidebar : ScrollPage
 			return Rows(previous, y, left, width2, 0);
 		}
 
+		if (Player.IsDj() && Player.GetContextDescription() is { } station) {
+			painter.Text(painter.GetUi(13f), station, left, y, 24f * scale, Theme.DescriptionForeground);
+			y += 32f * scale;
+		}
+
 		if (Player.GetTrack() is { } current) {
 			painter.Text(painter.GetUi(16f, strong: true), "Now playing", left, y, 32f * scale, Theme.Foreground);
 			y = Rows([current], y + (36f * scale), left, width2, -1) + (16f * scale);
@@ -293,6 +299,8 @@ public sealed class RightSidebar : ScrollPage
 			clear.Place(left + width2 - clearWidth, y, 32f * scale);
 			y = Rows([.. queued.Select(static item => item.Track)], y + (36f * scale), left, width2, 0, queued) + (16f * scale);
 		}
+
+		if (Player.IsDj()) return y;
 
 		if (next.Length > 0) {
 			string? context = Player.GetContextUri();

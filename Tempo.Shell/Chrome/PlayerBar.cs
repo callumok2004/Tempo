@@ -24,6 +24,7 @@ public sealed class PlayerBar : Panel
 	private readonly GlyphButton _play = new("play", 22f, () => TogglePlay()) { Foreground = Theme.Foreground, Tip = "Play" };
 	private readonly GlyphButton _next = new("next", 18f, () => Player.Next()) { Foreground = Theme.Foreground, Tip = "Next" };
 	private readonly GlyphButton _repeat = new("repeat", 18f, static () => Player.SetRepeat(Player.GetRepeat() switch { RepeatMode.Off => RepeatMode.Context, RepeatMode.Context => RepeatMode.Track, _ => RepeatMode.Off })) { Tip = "Enable repeat" };
+	private readonly GlyphButton _jump = new("dj", SideIcon, static () => Player.Jump()) { Tip = "Let DJ pick" };
 	private readonly GlyphButton _lyrics;
 	private readonly GlyphButton _queue;
 	private readonly GlyphButton _devices;
@@ -47,7 +48,7 @@ public sealed class PlayerBar : Panel
 		_volume = new GlyphButton("volume", SideIcon, ToggleMute) { Tip = "Mute" };
 		_save = new GlyphButton("add-circle", 16f, ToggleSave) { Tip = "Add to Liked Songs" };
 
-		foreach (GlyphButton button in (ReadOnlySpan<GlyphButton>)[_save, _shuffle, _previous, _play, _next, _repeat, _lyrics, _queue, _devices, _volume, _mini, _fullscreen]) AddChild(button);
+		foreach (GlyphButton button in (ReadOnlySpan<GlyphButton>)[_save, _shuffle, _previous, _play, _next, _repeat, _jump, _lyrics, _queue, _devices, _volume, _mini, _fullscreen]) AddChild(button);
 
 		_progress.Changed = value => {
 			if (Player.GetTrack() is { } track) Player.Seek(track.Duration * value);
@@ -175,6 +176,7 @@ public sealed class PlayerBar : Panel
 		_devices.SetBounds(_volume.X - side - (4f * scale), y, side, side);
 		_queue.SetBounds(_devices.X - side - (4f * scale), y, side, side);
 		_lyrics.SetBounds(_queue.X - side - (4f * scale), y, side, side);
+		_jump.SetBounds(_lyrics.X - side - (4f * scale), y, side, side);
 
 		float inset = 6f * scale;
 		float hit = 20f * scale;
@@ -252,6 +254,7 @@ public sealed class PlayerBar : Panel
 		_repeat.Active = repeat != RepeatMode.Off;
 		_repeat.Icon = repeat == RepeatMode.Track ? "repeat-one" : "repeat";
 		_repeat.Tip = repeat switch { RepeatMode.Off => "Enable repeat", RepeatMode.Context => "Enable repeat one", _ => "Disable repeat" };
+		_jump.Visible = Player.CanJump();
 		_play.Tip = state == PlaybackState.Playing ? "Pause" : "Play";
 		_volume.Tip = Player.GetVolume() <= 0f ? "Unmute" : "Mute";
 		_save.Visible = track is not null;

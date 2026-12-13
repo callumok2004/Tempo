@@ -9,7 +9,7 @@ public interface IConnect
 	Task<ConnectDevice[]> GetDevicesAsync(CancellationToken cancellation);
 	Task<bool> TransferAsync(string deviceId, CancellationToken cancellation);
 	Task<bool> ExtendAsync(string deviceName, string contextUri, IReadOnlyList<string> trackUris, CancellationToken cancellation);
-	Task<bool> PlayAsync(string deviceName, string contextUri, IReadOnlyList<string> trackUris, string trackUri, string origin, CancellationToken cancellation);
+	Task<bool> PlayAsync(string deviceName, string contextUri, string? contextUrl, IReadOnlyList<string> trackUris, string trackUri, string origin, CancellationToken cancellation);
 
 	PlayerQueue Queue { get; }
 	void OnQueueChanged(Action handler);

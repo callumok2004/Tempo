@@ -36,7 +36,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 	private string ObserverId => $"hobs_{_deviceId}";
 
-	public async Task<bool> PlayAsync(string deviceName, string contextUri, IReadOnlyList<string> trackUris, string trackUri, string origin, CancellationToken cancellation) {
+	public async Task<bool> PlayAsync(string deviceName, string contextUri, string? contextUrl, IReadOnlyList<string> trackUris, string trackUri, string origin, CancellationToken cancellation) {
 		try {
 			await EnsureRegisteredAsync(cancellation);
 
@@ -49,7 +49,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 				}
 			}
 
-			using HttpRequestMessage request = await CreateAsync(HttpMethod.Post, $"{Endpoint}/v1/player/command/from/{_deviceId}/to/{target}", PlayBody(contextUri, trackUris, trackUri, origin), cancellation);
+			using HttpRequestMessage request = await CreateAsync(HttpMethod.Post, $"{Endpoint}/v1/player/command/from/{_deviceId}/to/{target}", PlayBody(contextUri, contextUrl, trackUris, trackUri, origin), cancellation);
 			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
 
 			if (response.IsSuccessStatusCode) return true;
@@ -120,7 +120,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 		writer.WriteEndArray();
 	}
 
-	private static byte[] PlayBody(string contextUri, IReadOnlyList<string> trackUris, string trackUri, string origin) {
+	private static byte[] PlayBody(string contextUri, string? contextUrl, IReadOnlyList<string> trackUris, string trackUri, string origin) {
 		ArrayBufferWriter<byte> buffer = new(4096);
 
 		using (Utf8JsonWriter writer = new(buffer)) {
@@ -129,7 +129,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 			writer.WriteString("endpoint", "play");
 			writer.WriteStartObject("context");
 			writer.WriteString("uri", contextUri);
-			if (trackUris.Count == 0) writer.WriteString("url", $"context://{contextUri}");
+			if (trackUris.Count == 0) writer.WriteString("url", contextUrl ?? $"context://{contextUri}");
 			else WritePages(writer, trackUris);
 
 			writer.WriteEndObject();
@@ -138,9 +138,13 @@ public sealed partial class ConnectState : IConnect, IDisposable
 			writer.WriteString("referrer_identifier", origin);
 			writer.WriteEndObject();
 			writer.WriteStartObject("options");
-			writer.WriteStartObject("skip_to");
-			writer.WriteString("track_uri", trackUri);
-			writer.WriteEndObject();
+
+			if (trackUri.Length > 0) {
+				writer.WriteStartObject("skip_to");
+				writer.WriteString("track_uri", trackUri);
+				writer.WriteEndObject();
+			}
+
 			writer.WriteEndObject();
 			writer.WriteEndObject();
 			writer.WriteEndObject();

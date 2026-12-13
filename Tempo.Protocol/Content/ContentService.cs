@@ -239,6 +239,25 @@ public sealed class ContentService : IContent, IDisposable
 		}, cancellation);
 	}
 
+	public async Task<string?> GetPlaylistAttributeAsync(string playlistUri, string key, CancellationToken cancellation) {
+		string id = playlistUri[(playlistUri.LastIndexOf(':') + 1)..];
+		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/playlist/v2/playlist/{Uri.EscapeDataString(id)}?decorate=attributes&from=0&length=0");
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+		request.Headers.Accept.ParseAdd("application/json");
+		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+		response.EnsureSuccessStatusCode();
+		using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
+
+		if (!document.RootElement.TryGetProperty("attributes", out JsonElement attributes) || !attributes.TryGetProperty("formatAttributes", out JsonElement format) || format.ValueKind != JsonValueKind.Array) return null;
+
+		foreach (JsonElement attribute in format.EnumerateArray()) {
+			if (attribute.TryGetProperty("key", out JsonElement name) && name.ValueEquals(key) && attribute.TryGetProperty("value", out JsonElement value)) return value.GetString();
+		}
+
+		return null;
+	}
+
 	public async Task<string[]> GetRootlistAsync(CancellationToken cancellation) {
 		string user = _session.GetUsername() ?? throw new InvalidOperationException("Not signed in.");
 		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/playlist/v2/user/{Uri.EscapeDataString(user)}/rootlist?decorate=revision,length,attributes,timestamp,owner,capabilities");

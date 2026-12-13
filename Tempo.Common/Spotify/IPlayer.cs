@@ -22,6 +22,7 @@ public interface IPlayer
 	void TogglePause();
 	void Next();
 	void Previous();
+	void Jump();
 	void SetShuffle(bool enabled);
 	void SetRepeat(RepeatMode mode);
 	void Stop();
@@ -39,6 +40,8 @@ public interface IPlayer
 	QueueItem[] GetQueue();
 	string? GetContextDescription();
 	bool IsAutoplaying();
+	bool IsDj();
+	bool CanJump();
 	void AddToQueue(string uri);
 	void SkipTo(string uid, string uri);
 	void RemoveFromQueue(string uid);

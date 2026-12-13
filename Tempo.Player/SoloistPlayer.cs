@@ -167,7 +167,33 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		if (!_active) await SendAsync("activate", null);
 
+		if (uri == DjUri && await PlayDjAsync()) return;
+
 		await SendAsync("play", writer => writer.WriteString("uri", uri));
+	}
+
+	private const string DjUri = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+
+	private async Task<bool> PlayDjAsync() {
+		string? url;
+
+		try {
+			url = await _content.GetPlaylistAttributeAsync(DjUri, "lexicon_context_url", _lifetime.Token);
+		}
+		catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException) {
+			Log.Write($"Soloist: dj context url failed: {exception.Message}");
+			return false;
+		}
+
+		if (url is not { Length: > 0 }) {
+			Log.Write("Soloist: dj playlist has no lexicon_context_url");
+			return false;
+		}
+
+		if (!await _connect.PlayAsync(DeviceName, DjUri, url, [], string.Empty, "home", _lifetime.Token)) return false;
+
+		RequestQueue();
+		return true;
 	}
 
 	public void TogglePause() {
@@ -325,7 +351,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		Observe(line);
 
-		if (!line.Contains("] ", StringComparison.Ordinal) || line.Contains(" W [", StringComparison.Ordinal) || line.Contains(" E [", StringComparison.Ordinal) || line.Contains("Transition", StringComparison.Ordinal) || line.Contains("reason_end", StringComparison.Ordinal) || line.Contains("next_transition", StringComparison.Ordinal)) Log.Write($"soloist: {line}");
+		if (!line.Contains("] ", StringComparison.Ordinal) || line.Contains(" W [", StringComparison.Ordinal) || line.Contains(" E [", StringComparison.Ordinal) || line.Contains("Transition", StringComparison.Ordinal) || line.Contains("reason_end", StringComparison.Ordinal) || line.Contains("next_transition", StringComparison.Ordinal) || line.Contains("unplayable", StringComparison.Ordinal) || line.Contains("AdvanceStuck", StringComparison.Ordinal) || line.Contains("play, context uri", StringComparison.Ordinal)) Log.Write($"soloist: {line}");
 	}
 
 	private const int LosslessThreshold = 400_000;
@@ -801,12 +827,16 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		if (cluster.Next.Length == 0) return _queue;
 
 		Dictionary<string, string> queuedBy = [];
+		HashSet<string> narration = [];
 
 		foreach (QueueTrack track in cluster.Next) {
 			if (track.Uid.Length > 0 && track.QueuedBy is { } user) queuedBy[track.Uid] = user;
+
+			if (track.Uid.Length > 0 && track.Metadata.TryGetValue("is_narration", out string? flag) && flag == "true") narration.Add(track.Uid);
 		}
 
-		return queuedBy.Count == 0 ? _queue : [.. _queue.Select(item => queuedBy.TryGetValue(item.Uid, out string? user) ? item with { QueuedBy = user } : item)];
+		QueueItem[] queue = narration.Count == 0 ? _queue : Array.FindAll(_queue, item => !narration.Contains(item.Uid));
+		return queuedBy.Count == 0 ? queue : [.. queue.Select(item => queuedBy.TryGetValue(item.Uid, out string? user) ? item with { QueuedBy = user } : item)];
 	}
 
 	public string? GetContextDescription() {
@@ -816,6 +846,19 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	}
 
 	public bool IsAutoplaying() => _connect.Queue.CurrentProvider == "autoplay";
+
+	public bool IsDj() => _context == DjUri;
+
+	public bool CanJump() => JumpTarget() is not null;
+
+	public void Jump() {
+		if (JumpTarget() is { } target) SkipTo(target.Uid, target.Uri);
+	}
+
+	private QueueTrack? JumpTarget() {
+		QueueTrack[] next = _connect.Queue.Next;
+		return Array.Find(next, static track => track.Metadata.ContainsKey("jump_track")) ?? Array.Find(next, static track => track.Metadata.ContainsKey("narration.intro.ssml") || track.Metadata.ContainsKey("narration.jump.ssml"));
+	}
 
 	public void RemoveFromQueue(string uid) => EditQueue(tracks => Array.FindIndex(tracks, track => track.Uid == uid) < 0 ? null : Array.FindAll(tracks, track => track.Uid != uid));
 
@@ -937,10 +980,12 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		if (!_active) await SendAsync("activate", null);
 
+		if (contextUri == DjUri && await PlayDjAsync()) return;
+
 		bool single = contextUri.StartsWith("spotify:track:", StringComparison.Ordinal);
 		IReadOnlyList<string> pages = single || contextUri.Contains(":collection", StringComparison.Ordinal) ? trackUris : [];
 
-		if (await _connect.PlayAsync(DeviceName, contextUri, pages, trackUri, single ? "search" : "your_library", _lifetime.Token)) {
+		if (await _connect.PlayAsync(DeviceName, contextUri, null, pages, trackUri, single ? "search" : "your_library", _lifetime.Token)) {
 			RequestQueue();
 			return;
 		}
