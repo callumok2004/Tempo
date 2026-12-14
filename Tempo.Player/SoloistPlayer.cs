@@ -173,7 +173,6 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	}
 
 	private const string DjUri = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
-
 	private async Task<bool> PlayDjAsync() {
 		string? url;
 

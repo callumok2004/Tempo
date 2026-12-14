@@ -300,8 +300,6 @@ public sealed class RightSidebar : ScrollPage
 			y = Rows([.. queued.Select(static item => item.Track)], y + (36f * scale), left, width2, 0, queued) + (16f * scale);
 		}
 
-		if (Player.IsDj()) return y;
-
 		if (next.Length > 0) {
 			string? context = Player.GetContextUri();
 			string? description = Player.GetContextDescription() ?? ContextName(context);
