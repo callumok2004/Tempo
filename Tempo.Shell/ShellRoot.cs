@@ -16,6 +16,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 	private readonly TrackView _trackView;
 	private readonly NextSongCard _next = new();
 	private readonly SearchPage _search;
+	private readonly ShelfPage _shelf;
 	private readonly Stack<Route> _back = [];
 	private readonly Stack<Route> _forward = [];
 	private Route _route = new(RouteKind.Home, null);
@@ -31,9 +32,10 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Profile,
 		Track,
 		Jam,
+		Shelf,
 	}
 
-	private sealed record Route(RouteKind Kind, string? Argument);
+	private sealed record Route(RouteKind Kind, string? Argument, ShelfRequest? Shelf = null);
 
 	private enum Splitter : byte
 	{
@@ -153,6 +155,11 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		AddChild(_next);
 		_search = new SearchPage(OpenEntity) { Visible = false };
 		AddChild(_search);
+		_shelf = new ShelfPage(OpenEntity) { Visible = false };
+		AddChild(_shelf);
+
+		foreach (ScrollPage page in (ReadOnlySpan<ScrollPage>)[_main, _artist, _profile, _trackView, _search, _shelf]) page.ShowAll = request => Navigate(new Route(RouteKind.Shelf, null, request));
+
 		AddChild(_right);
 		AddChild(_player);
 
@@ -168,7 +175,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		ContextMenus.OpenJam = () => Navigate(new Route(RouteKind.Jam, null));
 		Navigator.Open = uri => Navigate(new Route(uri.StartsWith("spotify:artist:", StringComparison.Ordinal) ? RouteKind.Artist : uri.StartsWith("spotify:track:", StringComparison.Ordinal) ? RouteKind.Track : uri.StartsWith("spotify:user:", StringComparison.Ordinal) && !uri.Contains(":collection", StringComparison.Ordinal) && !uri.Contains(":playlist:", StringComparison.Ordinal) ? RouteKind.Profile : RouteKind.Collection, uri));
 
-		if (Layout.GetText("route") is { } saved && saved.IndexOf('\t') is var tab and > 0 && Enum.TryParse(saved[..tab], out RouteKind kind) && kind != RouteKind.Home) {
+		if (Layout.GetText("route") is { } saved && saved.IndexOf('\t') is var tab and > 0 && Enum.TryParse(saved[..tab], out RouteKind kind) && kind is not (RouteKind.Home or RouteKind.Shelf)) {
 			string argument = saved[(tab + 1)..];
 
 			if (kind is RouteKind.Settings or RouteKind.Jam || argument.Length > 0) Show(new Route(kind, kind is RouteKind.Settings or RouteKind.Jam ? null : argument));
@@ -242,6 +249,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_trackView.Visible = route.Kind == RouteKind.Track;
 		_main.Visible = route.Kind == RouteKind.Home;
 		_search.Visible = route.Kind == RouteKind.Search;
+		_shelf.Visible = route.Kind == RouteKind.Shelf;
 
 		switch (route.Kind) {
 			case RouteKind.Home:
@@ -267,6 +275,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 				break;
 			case RouteKind.Artist:
 				_artist.Open(route.Argument!);
+				break;
+			case RouteKind.Shelf:
+				_shelf.Open(route.Shelf!);
 				break;
 		}
 
@@ -299,6 +310,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_collection.Repaint();
 		_artist.Repaint();
 		_search.Repaint();
+		_shelf.Repaint();
 	}
 
 	public void SessionChanged() {
@@ -345,6 +357,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_profile.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_trackView.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_search.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_shelf.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 
 		_right.SetBounds(Wide - gap - right, contentTop, showRight ? right : 0f, height);
 

@@ -23,7 +23,6 @@ public sealed class ArtistView : ScrollPage
 	private int _selected = -1;
 	private bool _expanded;
 	private bool _following;
-	private bool _discographyExpanded;
 	private int _filter = -1;
 
 	public ArtistView(Action<Entity> open) => _kit = new PageKit(this, open);
@@ -39,7 +38,6 @@ public sealed class ArtistView : ScrollPage
 		_status = "Loading...";
 		_selected = -1;
 		_expanded = false;
-		_discographyExpanded = false;
 		_filter = -1;
 		ScrollToTop();
 
@@ -230,12 +228,11 @@ public sealed class ArtistView : ScrollPage
 
 		int perRow = _kit.PerRow(_kit.Width);
 
-		if (shown.Length > perRow) _kit.Link(_discographyExpanded ? "Show less" : "Show all", () => {
-			_discographyExpanded = !_discographyExpanded;
-			Refresh();
-		}, Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
+		string title = $"{artist.Name} • {filters[_filter].Label}";
 
-		return _kit.Grid(shown, y + height + (16f * scale), _discographyExpanded ? shown.Length : perRow) + (24f * scale);
+		if (shown.Length > perRow) _kit.Link("Show all", () => ShowAll?.Invoke(ShelfRequest.Of(title, shown)), Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
+
+		return _kit.Grid(shown, y + height + (16f * scale), perRow) + (24f * scale);
 	}
 
 	private float PaintAbout(Canvas painter, ArtistPage artist, float y, float scale) {

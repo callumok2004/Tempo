@@ -91,7 +91,7 @@ public static class SearchQuery
 			case "Playlist":
 				string owner = TryPath(data, out JsonElement ownerName, "ownerV2", "data", "name") ? ownerName.GetString() ?? string.Empty : string.Empty;
 				string? image = TryPath(data, out JsonElement images, "images", "items") && images.GetArrayLength() > 0 ? Image(images[0]) : null;
-				return new Entity(EntityKind.Playlist, uri, Text(data, "name"), owner.Length > 0 ? $"By {owner}" : "Playlist", image, TimeSpan.Zero);
+				return new Entity(EntityKind.Playlist, uri, Text(data, "name"), owner.Length > 0 ? $"By {owner}" : "Playlist", image, TimeSpan.Zero) { Description = StripTags(Text(data, "description")) };
 			case "Podcast":
 				string publisher = TryPath(data, out JsonElement publisherName, "publisher", "name") ? publisherName.GetString() ?? string.Empty : string.Empty;
 				return new Entity(EntityKind.Podcast, uri, Text(data, "name"), publisher, TryPath(data, out JsonElement podcastCover, "coverArt") ? Image(podcastCover) : null, TimeSpan.Zero);
@@ -154,4 +154,19 @@ public static class SearchQuery
 
 	private static string Text(JsonElement element, string property) =>
 		element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+
+	private static string? StripTags(ReadOnlySpan<char> html) {
+		if (html.IsEmpty) return null;
+
+		StringBuilder builder = new(html.Length);
+		bool tag = false;
+
+		foreach (char c in html) {
+			if (c == '<') tag = true;
+			else if (c == '>') tag = false;
+			else if (!tag) builder.Append(c);
+		}
+
+		return System.Net.WebUtility.HtmlDecode(builder.ToString());
+	}
 }

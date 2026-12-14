@@ -36,7 +36,6 @@ public sealed class ProfileView : ScrollPage
 		_topArtists = [];
 		_topTracks = [];
 		_selected = -1;
-		_kit.Expanded.Clear();
 		_status = "Loading...";
 		ScrollToTop();
 
@@ -165,9 +164,9 @@ public sealed class ProfileView : ScrollPage
 			x = Dot(painter, meta, x + meta.Measure(playlists), metaY, line);
 		}
 
-		x += _kit.Link($"{profile.FollowerCount.ToString("N0", CultureInfo.InvariantCulture)} Followers", () => _kit.Toggle("Followers"), x, metaY, line, strong: false, bright: true);
+		x += _kit.Link($"{profile.FollowerCount.ToString("N0", CultureInfo.InvariantCulture)} Followers", () => ShowAll?.Invoke(ShelfRequest.Of("Followers", profile.Followers, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
 		x = Dot(painter, meta, x, metaY, line);
-		_kit.Link($"{profile.FollowingCount.ToString("N0", CultureInfo.InvariantCulture)} Following", () => _kit.Toggle("Following"), x, metaY, line, strong: false, bright: true);
+		_kit.Link($"{profile.FollowingCount.ToString("N0", CultureInfo.InvariantCulture)} Following", () => ShowAll?.Invoke(ShelfRequest.Of("Following", profile.Following, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
 
 		return top + height + (72f * scale);
 	}

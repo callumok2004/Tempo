@@ -12,18 +12,21 @@ public sealed class MainView : ScrollPage
 	private bool _loading;
 	private string? _status;
 
-	public MainView() => _kit = new PageKit(this, entity => Opened?.Invoke(entity));
+	public MainView() => _kit = new PageKit(this, entity => Opened?.Invoke(entity)) { Zoom = 0.8f };
+
+	private static string Describe(Entity entity) => entity.Description is { Length: > 0 } description ? description : entity.Kind == EntityKind.Artist ? "Artist" : entity.Subtitle;
 
 	public Action<Entity>? Opened { get; set; }
 
 	public static string Format(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : $"{(int)time.TotalMinutes}:{time.Seconds:00}";
 
 	public void Reload() {
-		_stale = true;
+		_stale = DateTime.UtcNow - _fetched >= TimeSpan.FromMinutes(5);
 		Load();
 	}
 
 	private bool _stale;
+	private DateTime _fetched;
 
 	public void Load() {
 		if (_loading || (_sections.Length > 0 && !_stale) || Session.GetState() != SessionState.Connected) return;
@@ -36,13 +39,10 @@ public sealed class MainView : ScrollPage
 		_ = Task.Run(async () => {
 			try {
 				HomeSection[] sections = await Catalog.GetHomeAsync(CancellationToken.None);
-				HomeSection[] kept = [.. sections
-					.Where(section => section.Title.StartsWith("Recent", StringComparison.OrdinalIgnoreCase) || section.Title.StartsWith("Jump back in", StringComparison.OrdinalIgnoreCase) || (section.Title.StartsWith("Made For", StringComparison.OrdinalIgnoreCase) && !section.Title.Equals("Made for you", StringComparison.OrdinalIgnoreCase)))
-					.GroupBy(section => section.Title, StringComparer.OrdinalIgnoreCase)
-					.Select(group => new HomeSection(group.Key, [.. group.SelectMany(section => section.Items).DistinctBy(entity => entity.Uri)]))];
 
 				Host.Post(() => {
-					_sections = kept;
+					_sections = sections;
+					_fetched = DateTime.UtcNow;
 					_status = null;
 					_loading = false;
 					Refresh();
@@ -69,9 +69,39 @@ public sealed class MainView : ScrollPage
 
 		if (_status is not null) painter.Text(painter.GetUi(14f), _status, _kit.Left, y, 24f * scale, Theme.DescriptionForeground);
 
-		foreach (HomeSection section in _sections) y = _kit.Cards(painter, section.Title, null, section.Items, y);
+		for (int i = 0; i < _sections.Length; i++) {
+			HomeSection section = _sections[i];
+
+			if (section.Kind == HomeSectionKind.Spotlight) {
+				HomeSection? beside = i + 1 < _sections.Length && _sections[i + 1].Kind == HomeSectionKind.Shelf ? _sections[++i] : null;
+				y = Spotlight(painter, section, beside, y);
+				continue;
+			}
+
+			y = section.Kind switch {
+				HomeSectionKind.Shortcuts => _kit.Shortcuts(section.Items, y),
+				HomeSectionKind.Baseline => _kit.Labelled(painter, section.Items, section.Labels, y, Describe, () => ShelfRequest.Of("Made for you", section.Items, Describe)),
+				_ => Shelf(painter, section, y),
+			};
+		}
 
 		_kit.End();
 		return y + (48f * scale);
+	}
+
+	private float Shelf(Canvas painter, HomeSection section, float y, float? left = null, float? width = null) => _kit.Cards(painter, section.Title, null, section.Items, y, Describe, section.Total, section.Uri is { } uri ? () => new ShelfRequest(section.Title, cancellation => Catalog.GetHomeSectionAsync(uri, cancellation), Describe) : null, left, width);
+
+	private float Spotlight(Canvas painter, HomeSection section, HomeSection? beside, float y) {
+		float scale = Scale;
+		float gap = 24f * scale;
+		float half = beside is null ? _kit.Width : (_kit.Width - gap) / 2f;
+		float top = _kit.Title(painter, section.Title.Length > 0 ? section.Title : "You might like", "Sponsored recommendation", y);
+		float height = MathF.Min(half / 2f, 180f * scale * _kit.Zoom);
+		_kit.Featured(section.Items[0], Describe(section.Items[0]), _kit.Left, top, half, height, spotlight: true);
+		float bottom = top + height + (24f * scale);
+
+		if (beside is null) return bottom;
+
+		return MathF.Max(bottom, Shelf(painter, beside, y, _kit.Left + half + gap, half));
 	}
 }

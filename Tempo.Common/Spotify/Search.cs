@@ -20,6 +20,8 @@ public sealed record Entity(EntityKind Kind, string Uri, string Name, string Sub
 	public string[] ArtistNames { get; init; } = [];
 
 	public string? AlbumUri { get; init; }
+
+	public string? Description { get; init; }
 }
 
 public sealed record SearchResults(string Query, Entity? Top, Entity[] Tracks, Entity[] Artists, Entity[] Albums, Entity[] Playlists, Entity[] Podcasts, Entity[] Episodes, Entity[] Profiles, Entity[] Genres);

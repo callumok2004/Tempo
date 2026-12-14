@@ -19,17 +19,19 @@ public sealed class PageKit
 	private readonly ControlPool<LinkButton> _links;
 	private readonly ControlPool<PillButton> _pills;
 	private readonly ControlPool<GlyphButton> _glyphs;
+	private readonly ControlPool<ShortcutTile> _tiles;
 
 	public PageKit(ScrollPage owner, Action<Entity> open) {
 		_owner = owner;
 		_cards = new ControlPool<EntityCard>(owner, () => new EntityCard { Open = open });
+		_tiles = new ControlPool<ShortcutTile>(owner, () => new ShortcutTile { Open = open });
 		_rows = new ControlPool<TrackRow>(owner, static () => new TrackRow());
 		_links = new ControlPool<LinkButton>(owner, static () => new LinkButton { FontSize = 13f });
 		_pills = new ControlPool<PillButton>(owner, static () => new PillButton());
 		_glyphs = new ControlPool<GlyphButton>(owner, static () => new GlyphButton("play", 24f));
 	}
 
-	public HashSet<string> Expanded { get; } = [];
+	public float Zoom { get; set; } = 1f;
 
 	private static float Scale => Panel.Scale;
 
@@ -39,6 +41,7 @@ public sealed class PageKit
 		_links.Begin();
 		_pills.Begin();
 		_glyphs.Begin();
+		_tiles.Begin();
 	}
 
 	public void End() {
@@ -47,6 +50,7 @@ public sealed class PageKit
 		_links.End();
 		_pills.End();
 		_glyphs.End();
+		_tiles.End();
 	}
 
 	public float Left => Padding * Scale;
@@ -55,16 +59,18 @@ public sealed class PageKit
 
 	public int PerRow(float width) {
 		float gap = CardGap * Scale;
-		return Math.Max(1, (int)((width + gap) / ((CardWidth * Scale) + gap)));
+		return Math.Max(1, (int)((width + gap) / ((CardWidth * Scale * Zoom) + gap)));
 	}
 
-	public float Title(Canvas painter, string title, string? subtitle, float y, float size = 24f) {
-		float scale = Scale;
-		painter.Text(painter.GetUi(size, strong: true), title, Left, y, 36f * scale, Theme.Foreground);
+	public float Title(Canvas painter, string title, string? subtitle, float y, float size = 24f, float? left = null) {
+		float scale = Scale * Zoom;
+		float x = left ?? Left;
+		size *= Zoom;
+		painter.Text(painter.GetUi(size, strong: true), title, x, y, 36f * scale, Theme.Foreground);
 
 		if (subtitle is null) return y + (SectionTitle * scale);
 
-		painter.Text(painter.GetUi(13f), subtitle, Left, y + (34f * scale), 20f * scale, Theme.DescriptionForeground);
+		painter.Text(painter.GetUi(13f * Zoom), subtitle, x, y + (34f * scale), 20f * scale, Theme.DescriptionForeground);
 		return y + ((SectionTitle + 20f) * scale);
 	}
 
@@ -110,19 +116,63 @@ public sealed class PageKit
 		return glyph;
 	}
 
-	public float Cards(Canvas painter, string title, string? subtitle, Entity[] items, float y, Func<Entity, string>? describe = null, bool wrap = false) {
+	public float Cards(Canvas painter, string title, string? subtitle, Entity[] items, float y, Func<Entity, string>? describe = null, int total = 0, Func<ShelfRequest>? showAll = null, float? left = null, float? width = null) {
 		if (items.Length == 0) return y;
 
 		float scale = Scale;
-		int perRow = PerRow(Width);
-		bool expanded = wrap || Expanded.Contains(title);
+		float x = left ?? Left;
+		float area = width ?? Width;
+		int perRow = PerRow(area);
 		float titleTop = y;
 
-		y = Title(painter, title, subtitle, y);
+		y = Title(painter, title, subtitle, y, left: x);
 
-		if (!wrap && items.Length > perRow) Link(expanded ? "Show less" : "Show all", () => Toggle(title), _owner.Wide - Left, titleTop, 36f * scale, alignRight: true);
+		if (Math.Max(total, items.Length) > perRow) Link("Show all", () => _owner.ShowAll?.Invoke(showAll?.Invoke() ?? ShelfRequest.Of(title, items, describe)), x + area, titleTop, 36f * scale * Zoom, alignRight: true);
 
-		return Grid(items, y, expanded ? items.Length : perRow, describe) + (24f * scale);
+		return Grid(items, y, perRow, describe, x, area) + (24f * scale);
+	}
+
+	public float Shortcuts(Entity[] items, float y) {
+		float scale = Scale;
+		float gap = CardGap * scale;
+		int columns = Width >= 900f * scale ? 4 : 2;
+		int count = Math.Min(items.Length, columns * 2);
+		float width = (Width - (gap * (columns - 1))) / columns;
+		float height = ShortcutTile.Height * scale * Zoom;
+
+		for (int i = 0; i < count; i++) {
+			ShortcutTile tile = _tiles.Take();
+			tile.Bind(items[i]);
+			tile.SetBounds(Left + ((i % columns) * (width + gap)), y + ((i / columns) * (height + gap)), width, height);
+		}
+
+		int rows = count == 0 ? 0 : ((count - 1) / columns) + 1;
+		return y + (rows * (height + gap)) + (24f * scale);
+	}
+
+	public float Labelled(Canvas painter, Entity[] items, string[] labels, float y, Func<Entity, string>? describe = null, Func<ShelfRequest>? showAll = null) {
+		if (items.Length == 0) return y;
+
+		float scale = Scale * Zoom;
+		float gap = CardGap * Scale;
+		float label = 32f * scale;
+		int perRow = PerRow(Width);
+		float cardWidth = (Width - (gap * (perRow - 1))) / perRow;
+		int count = Math.Min(perRow, items.Length);
+
+		if (items.Length > perRow && showAll is not null) {
+			Link("Show all", () => _owner.ShowAll?.Invoke(showAll()), _owner.Wide - Left, y, label, alignRight: true);
+			y += label;
+		}
+
+		for (int i = 0; i < count; i++) {
+			float x = Left + (i * (cardWidth + gap));
+			painter.PushClip(x, y, cardWidth, label);
+			painter.Text(painter.GetUi(13f * Zoom, strong: true), i < labels.Length ? labels[i] : string.Empty, x + (12f * scale), y, label, Theme.Foreground);
+			painter.PopClip();
+		}
+
+		return Grid(items, y + label, perRow, describe) + (24f * scale);
 	}
 
 	public float Grid(Entity[] items, float y, int limit, Func<Entity, string>? describe = null, float? left = null, float? width = null) {
@@ -132,7 +182,7 @@ public sealed class PageKit
 		float x0 = left ?? Left;
 		int perRow = PerRow(area);
 		float cardWidth = (area - (gap * (perRow - 1))) / perRow;
-		float height = EntityCard.HeightFor(cardWidth);
+		float height = EntityCard.HeightFor(cardWidth, Zoom);
 		int count = Math.Min(limit, items.Length);
 		int rows = count == 0 ? 0 : ((count - 1) / perRow) + 1;
 
@@ -144,6 +194,8 @@ public sealed class PageKit
 			Entity entity = items[i];
 			EntityCard card = _cards.Take();
 			card.Featured = false;
+			card.Spotlight = false;
+			card.Zoom = Zoom;
 			card.Bind(entity, describe?.Invoke(entity) ?? (entity.Kind == EntityKind.Artist ? "Artist" : entity.Subtitle));
 			card.SetBounds(x0 + ((i % perRow) * (cardWidth + gap)), cardY, cardWidth, height);
 		}
@@ -151,9 +203,11 @@ public sealed class PageKit
 		return y + (rows * (height + gap));
 	}
 
-	public EntityCard Featured(Entity entity, string subtitle, float x, float y, float width, float height) {
+	public EntityCard Featured(Entity entity, string subtitle, float x, float y, float width, float height, bool spotlight = false) {
 		EntityCard card = _cards.Take();
-		card.Featured = true;
+		card.Featured = !spotlight;
+		card.Spotlight = spotlight;
+		card.Zoom = spotlight ? Zoom : 1f;
 		card.Bind(entity, subtitle);
 		card.SetBounds(x, y, width, height);
 		return card;
@@ -193,12 +247,6 @@ public sealed class PageKit
 		}
 
 		return y + ((items.Count - first) * row);
-	}
-
-	public void Toggle(string key) {
-		if (!Expanded.Remove(key)) Expanded.Add(key);
-
-		_owner.Refresh();
 	}
 
 	public static ITextFont TitleFont(Canvas painter, string title, float width, ReadOnlySpan<float> sizes) {

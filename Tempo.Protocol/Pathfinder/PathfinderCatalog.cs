@@ -73,6 +73,8 @@ public sealed class PathfinderCatalog(ISession session, IContent content) : ICat
 
 	public Task<HomeSection[]> GetHomeAsync(CancellationToken cancellation) => HomeQuery.FetchAsync(_client, cancellation);
 
+	public Task<Entity[]> GetHomeSectionAsync(string uri, CancellationToken cancellation) => HomeQuery.FetchSectionAsync(_client, uri, cancellation);
+
 	public Task<TrackPage> GetTrackPageAsync(string uri, CancellationToken cancellation) => TrackQuery.FetchAsync(_client, uri, cancellation);
 
 	public Task<(Entity[] Artists, Entity[] Tracks)> GetTopContentAsync(CancellationToken cancellation) => TopContentQuery.FetchAsync(_client, cancellation);

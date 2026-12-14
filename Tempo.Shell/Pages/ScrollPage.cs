@@ -16,6 +16,8 @@ public abstract class ScrollPage : CardPanel
 
 	protected Canvas Canvas { get; }
 
+	public Action<ShelfRequest>? ShowAll { get; set; }
+
 	protected Scrollbar Bar => _scrollbar ??= new Scrollbar(this);
 
 	protected float Scroll {
