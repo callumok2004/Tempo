@@ -25,7 +25,7 @@ public sealed class PathfinderCatalog(ISession session, IContent content) : ICat
 
 		using JsonDocument document = await _client.QueryAsync("searchTracks", variables, cancellation);
 
-		if (!document.RootElement.TryGetProperty("data", out JsonElement data) || !data.TryGetProperty("searchV2", out JsonElement search) || !search.TryGetProperty("tracksV2", out JsonElement tracks) || !tracks.TryGetProperty("items", out JsonElement items)) return [];
+		if (!document.RootElement.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("searchV2", out JsonElement search) || search.ValueKind != JsonValueKind.Object || !search.TryGetProperty("tracksV2", out JsonElement tracks) || tracks.ValueKind != JsonValueKind.Object || !tracks.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array) return [];
 
 		List<TrackSummary> results = [];
 

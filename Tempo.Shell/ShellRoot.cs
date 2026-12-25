@@ -103,6 +103,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Layout.Set("right", _rightWidth);
 		return true;
 	}
+
 	private readonly LibraryPanel _library = new();
 	private readonly MainView _main = new();
 	private readonly RightSidebar _right = new();
@@ -255,6 +256,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 			case RouteKind.Home:
 				_main.Reload();
 				break;
+			case RouteKind.Settings:
+				_settings.Activate();
+				break;
 			case RouteKind.Search:
 				_search.Search(route.Argument ?? string.Empty);
 				break;
@@ -309,12 +313,15 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_main.Repaint();
 		_collection.Repaint();
 		_artist.Repaint();
+		_trackView.Repaint();
+		_profile.Repaint();
 		_search.Repaint();
 		_shelf.Repaint();
 	}
 
 	public void SessionChanged() {
 		_top.Account.Load();
+		_library.SessionChanged();
 		_main.Load();
 		_main.Repaint();
 		_player.Repaint();

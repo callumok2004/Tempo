@@ -35,9 +35,11 @@ public sealed class NowPlayingLook(Panel root)
 
 		if (data is null) return;
 
-		Color? seed = await Task.Run(() => Renders.ExtractSeedColor(data));
+		(Color? seed, IDecodedImage? decoded) = await Task.Run(() => (Renders.ExtractSeedColor(data), Renders.DecodeImage(data, CoverDecodeSize)));
 
 		Host.Post(() => {
+			using IDecodedImage? pixels = decoded;
+
 			if (url != _coverUrl) return;
 
 			if (seed is { } color) {
@@ -45,7 +47,7 @@ public sealed class NowPlayingLook(Panel root)
 				HomeAssistant.TrackColor(color);
 			}
 
-			Replace(ref _cover, Renders.DecodeImage(data, CoverDecodeSize));
+			Replace(ref _cover, pixels is null ? null : Renders.CreateImage(pixels));
 			Rebuild();
 			root.Repaint();
 		});

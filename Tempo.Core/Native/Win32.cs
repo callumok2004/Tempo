@@ -341,9 +341,6 @@ public static unsafe partial class Win32
 	[return: MarshalAs(UnmanagedType.Bool)]
 	public static partial bool KillTimer(nint hwnd, nuint id);
 
-	[LibraryImport(User32, EntryPoint = "GetCaretBlinkTime")]
-	public static partial uint GetCaretBlinkTime();
-
 	[LibraryImport(User32, EntryPoint = "SetWindowTextW", StringMarshalling = StringMarshalling.Utf16)]
 	[return: MarshalAs(UnmanagedType.Bool)]
 	public static partial bool SetWindowText(nint hwnd, string text);

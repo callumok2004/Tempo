@@ -68,6 +68,13 @@ public sealed class Slider : Panel
 		return true;
 	}
 
+	public override void OnMouseCaptureLost() {
+		if (!_dragging) return;
+
+		_dragging = false;
+		Repaint();
+	}
+
 	public override bool OnMouseWheeled(int delta, float x, float y) {
 		if (Wheel is not { } wheel) return base.OnMouseWheeled(delta, x, y);
 

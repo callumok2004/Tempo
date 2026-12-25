@@ -35,12 +35,18 @@ public sealed partial class ConnectState
 	}
 
 	private async Task<string?> LocalDeviceAsync(CancellationToken cancellation) {
-		await EnsureRegisteredAsync(cancellation);
+		try {
+			await EnsureRegisteredAsync(cancellation);
 
-		if (_devices.TryGetValue(IConnect.LocalDeviceName, out string? id)) return id;
+			if (_devices.TryGetValue(IConnect.LocalDeviceName, out string? id)) return id;
 
-		await RegisterAsync(cancellation);
-		return _devices.GetValueOrDefault(IConnect.LocalDeviceName);
+			await RegisterAsync(cancellation);
+			return _devices.GetValueOrDefault(IConnect.LocalDeviceName);
+		}
+		catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or InvalidDataException) {
+			Log.Write($"Jam: local device lookup failed: {exception.Message}");
+			return null;
+		}
 	}
 
 	public async Task<JamStatus> RefreshJamAsync(CancellationToken cancellation) {

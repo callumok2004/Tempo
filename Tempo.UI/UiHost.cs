@@ -13,8 +13,9 @@ namespace Tempo.UI;
 public sealed class UiHost(IRenderSystem renders) : IUiHost
 {
 	private const nuint ThinkTimerId = 1;
-	private const nuint CaretTimerId = 2;
 	private const uint ThinkIntervalMs = 16;
+	private const long MinWakeMs = 10;
+	private const long Unarmed = -2;
 
 	private AppWindow? _window;
 
@@ -125,7 +126,8 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		DamageRegion frame = new();
 		bool frameRequested = false;
 		bool rendering = false;
-		bool thinking = false;
+		string? lastFailure = null;
+		long armed = UiSystem.NoWake;
 		long lastThink = Stopwatch.GetTimestamp();
 
 		void RequestFrame() {
@@ -149,15 +151,30 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		ui.Root.AddChild(root);
 		root.Dock = DockType.Fill;
 
-		void SyncThinking() {
-			if (ui.IsThinking == thinking) return;
+		void SyncWake() {
+			long wake = ui.NextWake;
 
-			thinking = ui.IsThinking;
-			lastThink = Stopwatch.GetTimestamp();
+			if (wake == armed) return;
 
-			if (thinking) window.StartTimer(ThinkTimerId, ThinkIntervalMs);
-			else window.StopTimer(ThinkTimerId);
+			armed = wake;
+
+			if (wake == UiSystem.NoWake) {
+				window.StopTimer(ThinkTimerId);
+				return;
+			}
+
+			long now = Stopwatch.GetTimestamp();
+
+			if (wake == UiSystem.ContinuousWake) {
+				lastThink = now;
+				window.StartTimer(ThinkTimerId, ThinkIntervalMs);
+				return;
+			}
+
+			window.StartTimer(ThinkTimerId, (uint)Math.Max(MinWakeMs, (wake - now) * 1000 / Stopwatch.Frequency + 1));
 		}
+
+		ui.WakeChanged = SyncWake;
 
 		void RenderFrame(PixelRect windowsDamage) {
 			frameRequested = false;
@@ -189,7 +206,7 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 				}
 				catch (Exception exception) {
 					painter.UnwindClips();
-					Debug.WriteLine($"Render failed: {exception}");
+					Log.Write($"Render failed: {exception}");
 				}
 
 				painter.PopClip();
@@ -198,7 +215,11 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 
 			device.EndDraw();
 			painter.EndFrame();
-			SyncThinking();
+			SyncWake();
+
+			if (device.GetLastFailure() is { } failure && failure != lastFailure) Log.Write($"Render device: {failure}");
+
+			lastFailure = device.GetLastFailure();
 		}
 
 		void RenderNow() {
@@ -263,18 +284,17 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		window.Events.DpiChanged += _ => Rescale();
 
 		window.Events.Posted += () => {
-			while (_work.TryDequeue(out Action? work)) work();
+			for (int remaining = _work.Count; remaining > 0 && _work.TryDequeue(out Action? work); remaining--) {
+				try {
+					work();
+				}
+				catch (Exception exception) {
+					Log.Write($"Posted work failed: {exception}");
+				}
+			}
 		};
 
 		window.Events.Timer += id => {
-			if (id == CaretTimerId) {
-				Caret.Visible = !Caret.Visible;
-
-				if (ui.GetFocus() is { } focused) focused.Repaint();
-
-				return;
-			}
-
 			if (id != ThinkTimerId) return;
 
 			long now = Stopwatch.GetTimestamp();
@@ -282,7 +302,10 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			lastThink = now;
 
 			ui.RunFrame(delta);
-			SyncThinking();
+
+			if (armed != UiSystem.ContinuousWake) armed = Unarmed;
+
+			SyncWake();
 		};
 
 		nint arrowCursor = AppWindow.SystemCursor(Win32.IdcArrow);
@@ -335,8 +358,6 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		};
 
 		window.Events.PlacementChanged += () => window.CaptureState().Save(UserData.WindowStatePath);
-
-		window.StartTimer(CaretTimerId, Math.Max(100u, AppWindow.CaretBlinkMs));
 
 		window.Show();
 		return AppWindow.RunMessageLoop();

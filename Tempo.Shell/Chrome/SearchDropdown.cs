@@ -142,6 +142,8 @@ public sealed class SearchDropdown : Panel
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (search.IsCancellationRequested) return;
+
 					_status = $"Search failed: {exception.Message}";
 					Repaint();
 				});

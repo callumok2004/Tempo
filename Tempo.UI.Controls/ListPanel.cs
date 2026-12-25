@@ -9,11 +9,15 @@ public delegate void ListRowPainter(IPainter painter, int index, float left, flo
 
 public sealed class ListPanel : Panel
 {
+	private const int WheelNotch = 120;
+	private const int WheelRows = 3;
+
 	private int _count;
 	private int _selected;
 	private int _hover = -1;
 	private int _first;
 	private int _pressed = -1;
+	private int _wheel;
 
 	public float RowHeight { get; init; } = 22f;
 
@@ -201,7 +205,10 @@ public sealed class ListPanel : Panel
 
 	public override bool OnMouseWheeled(int delta, float x, float y) {
 		int previous = _first;
-		_first = Math.Clamp(_first - (delta / 120 * 3), 0, MaxFirst);
+		_wheel += delta;
+		int rows = _wheel * WheelRows / WheelNotch;
+		_wheel -= rows * WheelNotch / WheelRows;
+		_first = Math.Clamp(_first - rows, 0, MaxFirst);
 
 		if (_first != previous) Repaint();
 

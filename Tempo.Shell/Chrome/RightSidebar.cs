@@ -25,6 +25,7 @@ public sealed class RightSidebar : ScrollPage
 	private string? _infoFor;
 	private CancellationTokenSource? _load;
 	private int _selected = -1;
+	private readonly TextWrap _biography = new();
 
 	private readonly PageKit _kit;
 	private readonly ControlPool<LinkButton> _tabs;
@@ -104,20 +105,18 @@ public sealed class RightSidebar : ScrollPage
 
 		CancellationTokenSource load = new();
 		Interlocked.Exchange(ref _load, load)?.Cancel();
+		_info = _info?.ArtistUri == artist ? _info with { Credits = [] } : null;
 
 		if (artist.Length == 0) {
-			_info = null;
 			Refresh();
 			return;
 		}
 
-		_ = Task.Run(async () =>
-		{
+		_ = Task.Run(async () => {
 			try {
 				NowPlayingInfo info = await Catalog.GetNowPlayingAsync(track.Uri, artist, load.Token);
 
-				Host.Post(() =>
-				{
+				Host.Post(() => {
 					if (load.IsCancellationRequested) return;
 
 					_info = info;
@@ -213,7 +212,7 @@ public sealed class RightSidebar : ScrollPage
 		float left = (24f * scale);
 		float textWidth = Wide - (48f * scale);
 		ITextFont body = painter.GetUi(13f);
-		List<string> lines = Wrap(body, info.Biography, textWidth, 4);
+		List<string> lines = _biography.Lines(body, info.Biography, textWidth, 4);
 		float avatar = 72f * scale;
 		float height = (56f * scale) + avatar + (72f * scale) + (lines.Count * 20f * scale) + (12f * scale);
 
@@ -329,13 +328,14 @@ public sealed class RightSidebar : ScrollPage
 	private float Rows(TrackInfo[] tracks, float y, float left, float width, int offset, QueueItem[]? queue = null) {
 		TrackItem[] items = [.. tracks.Select(static (track, index) => new TrackItem(track.Uri, track.Name, track.CoverUrl, track.Artists, track.ArtistUris, string.Join(", ", track.Artists), null, track.AlbumUri, null, track.Duration, true, false, index + 1))];
 		JamMember[] members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
+
 		if (queue is not null) {
 			float row = TrackRow.Height * Scale;
 
 			for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
 		}
 
-		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]),index => offset >= 0 && index + offset == _selected, index => {
+		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]), index => offset >= 0 && index + offset == _selected, index => {
 			_selected = index + offset;
 			Refresh();
 		}, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : (index, row) => {
@@ -354,7 +354,11 @@ public sealed class RightSidebar : ScrollPage
 	private string? _name;
 
 	private string? ContextName(string? context) {
-		if (context is null || !context.StartsWith("spotify:", StringComparison.Ordinal) || context.StartsWith("spotify:internal:", StringComparison.Ordinal)) return null;
+		if (context is null) return null;
+
+		if (context.StartsWith("spotify:artist:", StringComparison.Ordinal)) return Player.GetTrack() is { } track && Array.IndexOf(track.ArtistUris, context) is var artist and >= 0 && artist < track.Artists.Length ? track.Artists[artist] : null;
+
+		if (!context.Contains(":playlist:", StringComparison.Ordinal) && !context.StartsWith("spotify:album:", StringComparison.Ordinal) && !context.Contains(":collection", StringComparison.Ordinal)) return null;
 
 		if (context == _nameFor) return _name;
 
@@ -421,37 +425,5 @@ public sealed class RightSidebar : ScrollPage
 		painter.PushClip(ScreenX, ScreenY, Wide, Tall);
 		painter.FillRoundedRectangle(ScreenX + (8f * scale), y - scale, Wide - (16f * scale), 2f * scale, scale, Theme.Accent);
 		painter.PopClip();
-	}
-
-	private static List<string> Wrap(ITextFont font, string text, float width, int maxLines) {
-		List<string> lines = [];
-		string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-		string line = string.Empty;
-
-		foreach (string word in words) {
-			string candidate = line.Length == 0 ? word : $"{line} {word}";
-
-			if (font.Measure(candidate) <= width) {
-				line = candidate;
-				continue;
-			}
-
-			lines.Add(line);
-			line = word;
-
-			if (lines.Count == maxLines) break;
-		}
-
-		if (lines.Count < maxLines && line.Length > 0) lines.Add(line);
-
-		if (lines.Count == maxLines && words.Length > 0) {
-			string last = lines[^1];
-
-			while (last.Length > 0 && font.Measure(last + "…") > width) last = last[..^1];
-
-			lines[^1] = last.TrimEnd() + "…";
-		}
-
-		return lines;
 	}
 }

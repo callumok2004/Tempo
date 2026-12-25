@@ -49,13 +49,11 @@ public sealed class ProfileView : ScrollPage
 				ProfilePage profile = await profileTask;
 				(Entity[] Artists, Entity[] Tracks) top = ([], []);
 
-				if ((await meTask)?.Uri == uri) {
-					try {
-						top = await Catalog.GetTopContentAsync(load.Token);
-					}
-					catch (Exception exception) when (exception is not OperationCanceledException) {
-						Tempo.Core.Log.Write($"Top content failed: {exception.Message}");
-					}
+				try {
+					if ((await meTask)?.Uri == uri) top = await Catalog.GetTopContentAsync(load.Token);
+				}
+				catch (Exception exception) when (exception is not OperationCanceledException) {
+					Tempo.Core.Log.Write($"Top content failed: {exception.Message}");
 				}
 
 				Color? tint = null;
@@ -79,6 +77,8 @@ public sealed class ProfileView : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
 					_status = $"Couldn't load this profile: {exception.Message}";
 					Refresh();
 				});

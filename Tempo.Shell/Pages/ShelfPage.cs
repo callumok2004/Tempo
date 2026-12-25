@@ -21,7 +21,7 @@ public sealed class ShelfPage : ScrollPage
 	public ShelfPage(Action<Entity> open) => _kit = new PageKit(this, open);
 
 	public void Open(ShelfRequest request) {
-		if (ReferenceEquals(request, _request)) return;
+		if (ReferenceEquals(request, _request) && _status is null) return;
 
 		_request = request;
 		_items = [];

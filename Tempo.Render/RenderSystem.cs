@@ -34,7 +34,9 @@ public sealed class RenderSystem : IRenderSystem
 
 	public IPainter GetPainter() => _painter ?? throw new InvalidOperationException("Render system is not initialised.");
 
-	public IImage? DecodeImage(byte[] data, int maxSize) => _device is null ? null : Image.Decode(_device, data, maxSize);
+	public IDecodedImage? DecodeImage(byte[] data, int maxSize) => Image.Decode(data, maxSize);
+
+	public IImage? CreateImage(IDecodedImage decoded) => _device is null ? null : Image.Create(_device, (DecodedImage)decoded);
 
 	public void ReleaseImage(IImage image) => (image as IDisposable)?.Dispose();
 

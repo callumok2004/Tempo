@@ -19,16 +19,16 @@ public static class LibraryActions
 	}
 
 	private static void ThrowOnErrors(JsonDocument document) {
-		if (document.RootElement.TryGetProperty("errors", out JsonElement errors) && errors.GetArrayLength() > 0) throw new InvalidOperationException(errors[0].TryGetProperty("message", out JsonElement message) ? message.GetString() : "Spotify rejected the change.");
+		if (document.RootElement.TryGetProperty("errors", out JsonElement errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0) throw new InvalidOperationException(errors[0].TryGetProperty("message", out JsonElement message) ? message.GetString() : "Spotify rejected the change.");
 	}
 
 	public static async Task PinAsync(PathfinderClient client, string uri, bool pinned, CancellationToken cancellation) {
 		string item = JsonSerializer.Serialize(uri, PathfinderJson.Default.String);
 		using JsonDocument document = await client.QueryAsync(pinned ? "pinLibraryItem" : "unpinLibraryItem", $"{{\"pinnableItemUri\":{item}}}", cancellation);
 
-		if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) throw new InvalidOperationException(errors.GetRawText()[..Math.Min(errors.GetRawText().Length, 200)]);
+		ThrowOnErrors(document);
 
-		if (document.RootElement.TryGetProperty("data", out JsonElement data) && data.TryGetProperty("pinItemInLibrary", out JsonElement result) && result.TryGetProperty("__typename", out JsonElement type) && type.GetString() is { } name && name.EndsWith("Error", StringComparison.Ordinal)) throw new InvalidOperationException(name);
+		if (document.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("pinItemInLibrary", out JsonElement result) && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("__typename", out JsonElement type) && type.GetString() is { } name && name.EndsWith("Error", StringComparison.Ordinal)) throw new InvalidOperationException(name);
 	}
 
 	public static async Task<bool[]> AreSavedAsync(PathfinderClient client, string[] uris, CancellationToken cancellation) {
@@ -47,14 +47,18 @@ public static class LibraryActions
 		List<LibraryOption> playlists = [];
 		Playlists(document.RootElement, playlists);
 
-		if (playlists.Count == 0) Log.Write($"editablePlaylists returned no playlists: {document.RootElement.GetRawText()[..Math.Min(document.RootElement.GetRawText().Length, 400)]}");
+		if (playlists.Count == 0) {
+			string text = document.RootElement.GetRawText();
+			Log.Write($"editablePlaylists returned no playlists: {text[..Math.Min(text.Length, 400)]}");
+		}
 
-		return [.. playlists.DistinctBy(playlist => playlist.Id)];
+		return [.. playlists.DistinctBy(static playlist => playlist.Id)];
 	}
 
 	public static async Task AddToPlaylistAsync(PathfinderClient client, string playlistUri, string[] uris, CancellationToken cancellation) {
 		string playlist = JsonSerializer.Serialize(playlistUri, PathfinderJson.Default.String);
-		using JsonDocument _ = await client.QueryAsync("addToPlaylist", $"{{\"playlistUri\":{playlist},\"playlistItemUris\":{UriArray(uris)},\"newPosition\":{{\"moveType\":\"BOTTOM_OF_PLAYLIST\",\"fromUid\":null}},\"interactionId\":null}}", cancellation);
+		using JsonDocument document = await client.QueryAsync("addToPlaylist", $"{{\"playlistUri\":{playlist},\"playlistItemUris\":{UriArray(uris)},\"newPosition\":{{\"moveType\":\"BOTTOM_OF_PLAYLIST\",\"fromUid\":null}},\"interactionId\":null}}", cancellation);
+		ThrowOnErrors(document);
 	}
 
 	private static string UriArray(string[] uris) {

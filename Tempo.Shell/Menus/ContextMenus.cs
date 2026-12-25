@@ -16,6 +16,7 @@ public static class ContextMenus
 	public static void Track(Panel owner, float x, float y, string uri, string[] artistNames, string[] artistUris, string? albumUri, Action? removeFromQueue = null) {
 		CancellationTokenSource pending = Begin();
 		Menu playlists = new();
+		bool known = _playlists is not null;
 		FillPlaylists(playlists, uri, _playlists);
 
 		Shared.Clear();
@@ -49,19 +50,26 @@ public static class ContextMenus
 
 					save.Update(saved ? "Remove from your Liked Songs" : "Save to your Liked Songs", SaveAction(uri, saved));
 
-					if (!playlists.IsOpen) FillPlaylists(playlists, uri, editable);
+					if (!known || !playlists.IsOpen) FillPlaylists(playlists, uri, editable);
 				});
 			}
 			catch (OperationCanceledException) {
 			}
 			catch (Exception exception) {
 				Log.Write($"Context menu: {exception.Message}");
+
+				Host.Post(() => {
+					if (known || pending.IsCancellationRequested) return;
+
+					playlists.Clear();
+					playlists.Add(new MenuItem("Couldn't load playlists"));
+				});
 			}
 		});
 	}
 
 	private static readonly Dictionary<string, bool> Saved = [];
-	private static LibraryOption[] _playlists = [];
+	private static LibraryOption[]? _playlists;
 
 	private static Action SaveAction(string uri, bool saved) => () => {
 		Saved[uri] = !saved;
@@ -75,11 +83,11 @@ public static class ContextMenus
 
 	private static MenuItem SavedItem(string uri, bool saved, string remove, string add) => new(saved ? remove : add, action: SaveAction(uri, saved));
 
-	private static void FillPlaylists(Menu menu, string uri, LibraryOption[] playlists) {
+	private static void FillPlaylists(Menu menu, string uri, LibraryOption[]? playlists) {
 		menu.Clear();
 
-		if (playlists.Length == 0) {
-			menu.Add(new MenuItem("Loading..."));
+		if (playlists is not { Length: > 0 }) {
+			menu.Add(new MenuItem(playlists is null ? "Loading..." : "No playlists"));
 			return;
 		}
 
@@ -153,7 +161,16 @@ public static class ContextMenus
 		CancellationTokenSource pending = Begin();
 
 		_ = Task.Run(async () => {
-			ConnectDevice[] devices = await Connect.GetDevicesAsync(pending.Token);
+			ConnectDevice[] devices = [];
+
+			try {
+				devices = await Connect.GetDevicesAsync(pending.Token);
+			}
+			catch (Exception exception) {
+				if (pending.IsCancellationRequested) return;
+
+				Log.Write($"Devices: {exception.Message}");
+			}
 
 			Host.Post(() => {
 				if (pending.IsCancellationRequested) return;
@@ -218,7 +235,6 @@ public static class ContextMenus
 
 		Shared.Add(new MenuItem("Go to artist", submenu: artists));
 	}
-
 
 	private static string Noun(string uri, bool artist, bool album) => artist ? "artist" : album ? "album" : uri.Contains(":folder:", StringComparison.Ordinal) ? "folder" : "playlist";
 

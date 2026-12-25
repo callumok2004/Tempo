@@ -10,6 +10,7 @@ public sealed class LyricsView : ScrollPage
 	private const float LineHeight = 48f;
 	private const float Padding = 48f;
 	private const int TickMs = 100;
+	private const long FollowDelayMs = 5_000;
 
 	private readonly ControlPool<LyricRow> _lines;
 
@@ -20,6 +21,7 @@ public sealed class LyricsView : ScrollPage
 	private int _active = -1;
 	private bool _follow = true;
 	private bool _holdScroll;
+	private long _scrolledAt;
 
 	public LyricsView() => _lines = new ControlPool<LyricRow>(this, () => new LyricRow { Seek = Seek });
 
@@ -40,10 +42,10 @@ public sealed class LyricsView : ScrollPage
 		_status = uri is null ? "Nothing playing" : "Loading lyrics...";
 		ScrollToTop();
 
-		if (track is null) return;
-
 		CancellationTokenSource load = new();
 		Interlocked.Exchange(ref _load, load)?.Cancel();
+
+		if (track is null) return;
 
 		_ = Task.Run(async () => {
 			try {
@@ -61,6 +63,9 @@ public sealed class LyricsView : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
+					_loadedFor = null;
 					_status = $"Couldn't load lyrics: {exception.Message}";
 					Refresh();
 				});
@@ -74,7 +79,12 @@ public sealed class LyricsView : ScrollPage
 	}
 
 	public override void OnTick() {
-		if (!Visible || _lyrics is not { Synced: true } lyrics) return;
+		if (!Visible) {
+			RemoveTickSignal();
+			return;
+		}
+
+		if (_lyrics is not { Synced: true } lyrics) return;
 
 		TimeSpan position = Player.GetPosition();
 		int active = -1;
@@ -89,6 +99,8 @@ public sealed class LyricsView : ScrollPage
 
 		_active = active;
 
+		if (!_follow && !Bar.Dragging && Environment.TickCount64 - _scrolledAt >= FollowDelayMs) _follow = true;
+
 		if (_holdScroll) _holdScroll = false;
 		else if (_follow) Scroll = MathF.Max(0f, (active * LineHeight * Scale) - (Tall * 0.35f));
 
@@ -102,11 +114,15 @@ public sealed class LyricsView : ScrollPage
 
 	public override bool OnMouseWheeled(int delta, float x, float y) {
 		_follow = false;
+		_scrolledAt = Environment.TickCount64;
 		return base.OnMouseWheeled(delta, x, y);
 	}
 
 	public override void OnCursorMoved(float x, float y) {
-		if (Bar.Dragging) _follow = false;
+		if (Bar.Dragging) {
+			_follow = false;
+			_scrolledAt = Environment.TickCount64;
+		}
 
 		base.OnCursorMoved(x, y);
 	}

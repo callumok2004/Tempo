@@ -49,6 +49,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private bool _shuffle;
 	private string? _quality;
 	private float _volume = LoadVolume();
+	private float _savedVolume = -1f;
 
 	private static string VolumePath => Path.Combine(UserData.Directory, "volume.txt");
 
@@ -69,6 +70,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 		}
 	}
+
 	private long _anchorPosition;
 	private long _anchorTimestamp;
 	private double _anchorSpeed;
@@ -103,7 +105,9 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		EnsureStarted();
 	}
 
-	public void Play(string uri) => _ = PlayAsync(uri);
+	private int _generation;
+
+	public void Play(string uri) => _ = PlayAsync(uri, Interlocked.Increment(ref _generation));
 
 	private const int RefillThreshold = 10;
 
@@ -122,18 +126,21 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_ = Task.Run(async () => {
 			try {
 				string[] more = await _content.GetAutoplayAsync(context, seed, _lifetime.Token);
+
+				if (_autoplayContext != context || _context != context) return;
+
 				HashSet<string> known = [.. _autoplayTracks];
 				List<string> tracks = [.. _autoplayTracks, .. more.Where(known.Add)];
 
 				if (tracks.Count == _autoplayTracks.Count) return;
 
-				if (await _connect.ExtendAsync(DeviceName, context, tracks, _lifetime.Token)) {
+				if (await _connect.ExtendAsync(DeviceName, context, tracks, _lifetime.Token) && _autoplayContext == context) {
 					_autoplayTracks = tracks;
 					Log.Write($"Soloist: autoplay extended to {tracks.Count} tracks");
 					RequestQueue();
 				}
 			}
-			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException) {
+			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException or InvalidOperationException) {
 				Log.Write($"Soloist: autoplay refill failed: {exception.Message}");
 			}
 			finally {
@@ -142,7 +149,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		});
 	}
 
-	private async Task PlayAsync(string uri) {
+	private async Task PlayAsync(string uri, int generation) {
 		_error = null;
 		_autoplayContext = null;
 
@@ -153,9 +160,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				autoplay = await _content.GetAutoplayAsync(uri, uri, _lifetime.Token);
 				Log.Write($"Soloist: autoplay returned {autoplay.Length} tracks");
 			}
-			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException) {
+			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException or InvalidOperationException) {
 				Log.Write($"Soloist: autoplay failed: {exception.Message}");
 			}
+
+			if (generation != _generation) return;
 
 			if (autoplay.Length > 0) {
 				_autoplayContext = uri;
@@ -173,6 +182,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	}
 
 	private const string DjUri = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+
 	private async Task<bool> PlayDjAsync() {
 		string? url;
 
@@ -302,6 +312,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				int port = await WaitForPortAsync(_process, cancellation);
 				ClientWebSocket socket = new();
 				await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}"), cancellation);
+				Interlocked.Exchange(ref _queueRequests, 0);
 				_socket = socket;
 
 				await ReceiveLoopAsync(socket, cancellation);
@@ -330,13 +341,16 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				return;
 			}
 
+			Process? finished = _process;
+			_process = null;
+
 			try {
-				_process?.Kill();
+				finished?.Kill();
 			}
-			catch (InvalidOperationException) {
+			catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) {
 			}
 
-			_process = null;
+			finished?.Dispose();
 
 			if (_restarting) _restarting = false;
 			else await Task.Delay(TimeSpan.FromSeconds(3), cancellation);
@@ -508,7 +522,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		try {
 			process.Kill();
 		}
-		catch (InvalidOperationException) {
+		catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) {
 		}
 	}
 
@@ -524,9 +538,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	private string[] Prefs() {
 		AudioSettings audio = GetAudioSettings();
-		System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
 
-		List<string> prefs = [
+		return [
 			$"audio.play_bitrate_enumeration={audio.Quality}",
 			$"audio.play_bitrate_non_metered_enumeration={audio.Quality}",
 			$"audio.crossfade_v2={Flag(audio.Crossfade)}",
@@ -534,30 +547,25 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 			$"audio.gapless_v2={Flag(audio.Gapless)}",
 			$"audio.normalize_v2={Flag(audio.Normalize)}",
 		];
-
-
-		return [.. prefs];
 	}
 
 	private static string Flag(bool value) => value ? "true" : "false";
 
 	private void ApplyQualityPrefs() {
-
 		string users = Path.Combine(DataDirectory, "data", "settings", "Users");
 
 		if (!Directory.Exists(users)) return;
+
+		string[] prefs = Prefs();
 
 		foreach (string directory in Directory.EnumerateDirectories(users)) {
 			string path = Path.Combine(directory, "prefs");
 
 			try {
 				List<string> lines = File.Exists(path) ? [.. File.ReadAllLines(path)] : [];
-				bool changed;
+				bool changed = lines.RemoveAll(static line => line.StartsWith("audio.play_bitrate_non_metered_migrated=", StringComparison.Ordinal)) > 0;
 
-				int removed = lines.RemoveAll(line => line.StartsWith("audio.play_bitrate_non_metered_migrated=", StringComparison.Ordinal));
-				changed = removed > 0;
-
-				foreach (string pref in Prefs()) {
+				foreach (string pref in prefs) {
 					string name = pref[..(pref.IndexOf('=') + 1)];
 					int index = lines.FindIndex(line => line.StartsWith(name, StringComparison.Ordinal));
 
@@ -677,7 +685,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				using JsonDocument document = JsonDocument.Parse(message.WrittenMemory);
 				Handle(document.RootElement);
 			}
-			catch (JsonException exception) {
+			catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {
 				Log.Write($"Soloist: bad message {exception.Message}");
 			}
 		}
@@ -690,10 +698,13 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				_active = root.GetProperty("is_active").GetBoolean();
 				SetSetup(_loggedIn ? null : $"Open Spotify on any device and choose \"{DeviceName}\" in the device list to finish setup.");
 
+				if (_loggedIn) _connect.Attach();
+
 				if (_loggedIn && _resume) {
 					_resume = false;
 					_ = ResumeAsync();
 				}
+
 				break;
 			case "playback_state":
 				ApplyStatus(root.GetProperty("status").GetString());
@@ -793,8 +804,13 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private void ApplyVolume(JsonElement root) {
 		if (!root.TryGetProperty("volume", out JsonElement volume) || volume.ValueKind != JsonValueKind.Number) return;
 
-		_volume = volume.GetSingle() / 100f;
-		SaveVolume(_volume);
+		float value = volume.GetSingle() / 100f;
+
+		if (value == _volume && value == _savedVolume) return;
+
+		_volume = value;
+		_savedVolume = value;
+		SaveVolume(value);
 	}
 
 	private void ApplyOptions(JsonElement root) {
@@ -815,26 +831,44 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private QueueItem[] _queue = [];
 	private int _queueRequests;
 
-	private void RequestQueue() {
+	private void RequestQueue() => _ = RequestQueueAsync();
+
+	private async Task RequestQueueAsync() {
 		Interlocked.Increment(ref _queueRequests);
-		_ = SendAsync("get_queue", static writer => writer.WriteNumber("limit", 0));
+
+		if (!await SendAsync("get_queue", static writer => writer.WriteNumber("limit", 0))) Interlocked.Decrement(ref _queueRequests);
 	}
+
+	private sealed record MergedQueue(PlayerQueue Cluster, QueueItem[] Source, QueueItem[] Items);
+
+	private MergedQueue? _merged;
 
 	public QueueItem[] GetQueue() {
 		PlayerQueue cluster = _connect.Queue;
+		QueueItem[] source = _queue;
 
-		if (cluster.Next.Length == 0) return _queue;
+		if (cluster.Next.Length == 0) return source;
 
+		if (_merged is { } merged && ReferenceEquals(merged.Cluster, cluster) && ReferenceEquals(merged.Source, source)) return merged.Items;
+
+		QueueItem[] items = Merge(cluster, source);
+		_merged = new MergedQueue(cluster, source, items);
+		return items;
+	}
+
+	private static QueueItem[] Merge(PlayerQueue cluster, QueueItem[] source) {
 		Dictionary<string, string> queuedBy = [];
 		HashSet<string> narration = [];
 
 		foreach (QueueTrack track in cluster.Next) {
-			if (track.Uid.Length > 0 && track.QueuedBy is { } user) queuedBy[track.Uid] = user;
+			if (track.Uid.Length == 0) continue;
 
-			if (track.Uid.Length > 0 && track.Metadata.TryGetValue("is_narration", out string? flag) && flag == "true") narration.Add(track.Uid);
+			if (track.QueuedBy is { } user) queuedBy[track.Uid] = user;
+
+			if (track.Metadata.TryGetValue("is_narration", out string? flag) && flag == "true") narration.Add(track.Uid);
 		}
 
-		QueueItem[] queue = narration.Count == 0 ? _queue : Array.FindAll(_queue, item => !narration.Contains(item.Uid));
+		QueueItem[] queue = narration.Count == 0 ? source : Array.FindAll(source, item => !narration.Contains(item.Uid));
 		return queuedBy.Count == 0 ? queue : [.. queue.Select(item => queuedBy.TryGetValue(item.Uid, out string? user) ? item with { QueuedBy = user } : item)];
 	}
 
@@ -972,7 +1006,10 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		return fallback;
 	}
 
-	public void PlayContext(string contextUri, string trackUri, IReadOnlyList<string> trackUris) => _ = PlayContextAsync(contextUri, trackUri, trackUris);
+	public void PlayContext(string contextUri, string trackUri, IReadOnlyList<string> trackUris) {
+		Interlocked.Increment(ref _generation);
+		_ = PlayContextAsync(contextUri, trackUri, trackUris);
+	}
 
 	private async Task PlayContextAsync(string contextUri, string trackUri, IReadOnlyList<string> trackUris) {
 		_error = null;
@@ -992,12 +1029,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		await SendAsync("play", writer => writer.WriteString("uri", trackUri));
 	}
 
-	private async Task SendAsync(string command, Action<Utf8JsonWriter>? fields) {
-
+	private async Task<bool> SendAsync(string command, Action<Utf8JsonWriter>? fields) {
 		if (_socket is not { State: WebSocketState.Open } socket) {
 			_error = _setup ?? "Soloist is not running.";
 			Notify();
-			return;
+			return false;
 		}
 
 		ArrayBufferWriter<byte> buffer = new(256);
@@ -1014,9 +1050,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 		try {
 			await socket.SendAsync(buffer.WrittenMemory, WebSocketMessageType.Text, true, _lifetime.Token);
+			return true;
 		}
-		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException) {
+		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException or ObjectDisposedException or InvalidOperationException) {
 			Log.Write($"Soloist: send {command} failed: {exception.Message}");
+			return false;
 		}
 		finally {
 			_sendLock.Release();
@@ -1027,7 +1065,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		try {
 			return File.Exists(KeyPath) && DataProtection.Unprotect(File.ReadAllBytes(KeyPath)) is { } plain ? Encoding.UTF8.GetString(plain) : null;
 		}
-		catch (IOException) {
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 			return null;
 		}
 	}
@@ -1052,7 +1090,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		try {
 			_process?.Kill();
 		}
-		catch (InvalidOperationException) {
+		catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) {
 		}
 
 		_process?.Dispose();

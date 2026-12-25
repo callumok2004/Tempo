@@ -28,6 +28,7 @@ public sealed class LibraryPanel : CardPanel
 	private CancellationTokenSource? _load;
 	private bool _requested;
 	private bool _stale;
+	private bool _failed;
 	private readonly ChipStrip _strip;
 
 	private sealed class ChipStrip : Panel
@@ -94,9 +95,14 @@ public sealed class LibraryPanel : CardPanel
 
 	public void Reload() => Load(false);
 
+	public void SessionChanged() {
+		if (_failed && Session.GetState() == SessionState.Connected) Reload();
+	}
+
 	private void Load(bool keepScroll) {
 		CancellationTokenSource load = new();
 		Interlocked.Exchange(ref _load, load)?.Cancel();
+		_failed = false;
 		string[] filters = [.. _selected.Select(option => option.Id)];
 		string? sort = _sortId;
 
@@ -125,6 +131,7 @@ public sealed class LibraryPanel : CardPanel
 							if (load.IsCancellationRequested || _list.Dragging) return;
 
 							_page = page with { Items = all };
+							_sortId = page.SortOrder;
 							_stale = false;
 							_list.Reset(true);
 							_list.Add(all, true);
@@ -155,7 +162,14 @@ public sealed class LibraryPanel : CardPanel
 			catch (OperationCanceledException) when (load.IsCancellationRequested) {
 			}
 			catch (Exception exception) {
-				Host.Post(() => _list.Fail($"Couldn't load your library: {exception.Message}"));
+				Tempo.Core.Log.Write($"Library failed: {exception.Message}");
+
+				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
+					_failed = true;
+					_list.Fail($"Couldn't load your library: {exception.Message}");
+				});
 			}
 		});
 	}
@@ -385,7 +399,7 @@ public sealed class LibraryPanel : CardPanel
 		}
 
 		protected override float Arrange(float top) {
-		Canvas painter = Canvas;
+			Canvas painter = Canvas;
 			float scale = Scale;
 			float row = LibraryRow.Height * scale;
 

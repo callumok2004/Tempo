@@ -10,20 +10,20 @@ public static class TrackQuery
 		string term = JsonSerializer.Serialize(uri, PathfinderJson.Default.String);
 		using JsonDocument document = await client.QueryAsync("getTrack", $"{{\"uri\":{term}}}", cancellation);
 
-		if (!document.RootElement.TryGetProperty("data", out JsonElement data) || !data.TryGetProperty("trackUnion", out JsonElement track)) throw new InvalidDataException("Song not found.");
+		if (!document.RootElement.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("trackUnion", out JsonElement track) || Text(track, "name").Length == 0) throw new InvalidDataException("Song not found.");
 
 		List<string> uris = [];
 		List<string> names = [];
 		string? artistImage = null;
 
 		foreach (string group in (ReadOnlySpan<string>)["firstArtist", "otherArtists"]) {
-			if (!track.TryGetProperty(group, out JsonElement artists) || !artists.TryGetProperty("items", out JsonElement items)) continue;
+			if (!track.TryGetProperty(group, out JsonElement artists) || artists.ValueKind != JsonValueKind.Object || !artists.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array) continue;
 
 			foreach (JsonElement artist in items.EnumerateArray()) {
 				uris.Add(Text(artist, "uri"));
 				names.Add(artist.TryGetProperty("profile", out JsonElement profile) ? Text(profile, "name") : string.Empty);
 
-				if (artistImage is null && artist.TryGetProperty("visuals", out JsonElement visuals) && visuals.TryGetProperty("avatarImage", out JsonElement avatar)) artistImage = Source(avatar, false);
+				if (artistImage is null && artist.TryGetProperty("visuals", out JsonElement visuals) && visuals.ValueKind == JsonValueKind.Object && visuals.TryGetProperty("avatarImage", out JsonElement avatar)) artistImage = Source(avatar, false);
 			}
 		}
 
@@ -32,16 +32,16 @@ public static class TrackQuery
 		string? albumName = null;
 		string year = string.Empty;
 
-		if (track.TryGetProperty("albumOfTrack", out JsonElement album)) {
+		if (track.TryGetProperty("albumOfTrack", out JsonElement album) && album.ValueKind == JsonValueKind.Object) {
 			albumUri = Text(album, "uri");
 			albumName = Text(album, "name");
 			cover = album.TryGetProperty("coverArt", out JsonElement art) ? Source(art, true) : null;
 
-			if (album.TryGetProperty("date", out JsonElement date) && date.TryGetProperty("isoString", out JsonElement iso) && iso.GetString() is { Length: >= 4 } isoDate) year = isoDate[..4];
-			else if (album.TryGetProperty("date", out date) && date.TryGetProperty("year", out JsonElement value) && value.ValueKind == JsonValueKind.Number) year = value.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture);
+			if (album.TryGetProperty("date", out JsonElement date) && Text(date, "isoString") is { Length: >= 4 } isoDate) year = isoDate[..4];
+			else if (date.ValueKind == JsonValueKind.Object && date.TryGetProperty("year", out JsonElement value) && value.ValueKind == JsonValueKind.Number) year = value.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
-		long milliseconds = track.TryGetProperty("duration", out JsonElement duration) && duration.TryGetProperty("totalMilliseconds", out JsonElement total) ? total.GetInt64() : 0;
+		long milliseconds = track.TryGetProperty("duration", out JsonElement duration) && duration.ValueKind == JsonValueKind.Object && duration.TryGetProperty("totalMilliseconds", out JsonElement total) ? total.GetInt64() : 0;
 		long plays = track.TryGetProperty("playcount", out JsonElement count) && long.TryParse(count.ValueKind == JsonValueKind.String ? count.GetString() : count.GetRawText(), out long parsed) ? parsed : 0;
 		bool explicitContent = track.TryGetProperty("contentRating", out JsonElement rating) && Text(rating, "label") == "EXPLICIT";
 
@@ -50,7 +50,7 @@ public static class TrackQuery
 	}
 
 	private static string? Source(JsonElement image, bool largest) {
-		if (!image.TryGetProperty("sources", out JsonElement sources) || sources.ValueKind != JsonValueKind.Array || sources.GetArrayLength() == 0) return null;
+		if (image.ValueKind != JsonValueKind.Object || !image.TryGetProperty("sources", out JsonElement sources) || sources.ValueKind != JsonValueKind.Array || sources.GetArrayLength() == 0) return null;
 
 		string? best = null;
 		int bestWidth = largest ? 0 : int.MaxValue;

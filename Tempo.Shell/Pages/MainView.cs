@@ -1,11 +1,14 @@
 using Tempo.Common.Render;
 using Tempo.Common.Spotify;
+using Tempo.Core;
 using Tempo.Theming;
 
 namespace Tempo.Shell.Pages;
 
 public sealed class MainView : ScrollPage
 {
+	private const int RetryMs = 10_000;
+
 	private readonly PageKit _kit;
 
 	private HomeSection[] _sections = [];
@@ -41,26 +44,32 @@ public sealed class MainView : ScrollPage
 				HomeSection[] sections = await Catalog.GetHomeAsync(CancellationToken.None);
 
 				Host.Post(() => {
-					_sections = sections;
+					if (sections.Length > 0 || _sections.Length == 0) _sections = sections;
+
 					_fetched = DateTime.UtcNow;
-					_status = null;
+					_status = _sections.Length == 0 ? "Couldn't load Home." : null;
 					_loading = false;
 					Refresh();
 				});
 			}
 			catch (Exception exception) {
+				Log.Write($"Home failed: {exception.Message}");
+
 				Host.Post(() => {
-					_status = $"Couldn't load Home: {exception.Message}";
+					if (_sections.Length == 0) _status = $"Couldn't load Home: {exception.Message}";
+
 					_loading = false;
 					Refresh();
 				});
+
+				await Task.Delay(RetryMs);
+				Host.Post(Load);
 			}
 		});
 	}
 
 	protected override float Arrange(float top) {
 		Canvas painter = Canvas;
-		Load();
 
 		float scale = Scale;
 		float y = top + (16f * scale);

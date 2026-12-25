@@ -253,8 +253,6 @@ public sealed unsafe class AppWindow : IAppWindow, IDisposable
 
 	public void Wake() => Win32.PostMessage(Handle, Win32.WmApp, 0, 0);
 
-	public static uint CaretBlinkMs => Win32.GetCaretBlinkTime();
-
 	public static int RunMessageLoop() {
 		Win32.DisablePowerThrottling();
 
@@ -431,7 +429,7 @@ public sealed unsafe class AppWindow : IAppWindow, IDisposable
 			case Win32.WmSysKeyDown:
 				for (int repeat = Math.Max(1, (int)((long)lParam & 0xFFFF)); repeat > 0; repeat--) window.Events.KeyDown?.Invoke((uint)wParam);
 
-				return 0;
+				return message == Win32.WmSysKeyDown && wParam == VirtualKey.F4 ? Win32.DefWindowProc(hwnd, message, wParam, lParam) : 0;
 
 			case Win32.WmChar:
 				window.Events.CharacterTyped?.Invoke((char)wParam);

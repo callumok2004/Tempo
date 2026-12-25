@@ -15,7 +15,14 @@ public sealed class AccountButton : Panel
 
 	public AccountButton(Action openSettings) => _openSettings = openSettings;
 
+	private static bool SignedOut => Session.GetState() is SessionState.Disconnected or SessionState.Failed;
+
 	public void Load() {
+		if (_profile is not null && Session.GetState() == SessionState.Disconnected) {
+			_profile = null;
+			Repaint();
+		}
+
 		if (_loading || _profile is not null || Session.GetState() != SessionState.Connected) return;
 
 		_loading = true;
@@ -57,7 +64,7 @@ public sealed class AccountButton : Panel
 
 		_menu.Add(new MenuItem("Settings", action: _openSettings));
 		_menu.AddSeparator();
-		_menu.Add(new MenuItem("Log out", action: Session.SignOut));
+		_menu.Add(SignedOut ? new MenuItem("Log in", action: Session.Start) : new MenuItem("Log out", action: Session.SignOut));
 		_menu.Open(ScreenX, ScreenY + Tall + (4f * Scale));
 		return true;
 	}

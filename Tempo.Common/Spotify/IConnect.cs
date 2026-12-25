@@ -6,6 +6,7 @@ public interface IConnect
 {
 	const string LocalDeviceName = "Tempo";
 
+	void Attach();
 	Task<ConnectDevice[]> GetDevicesAsync(CancellationToken cancellation);
 	Task<bool> TransferAsync(string deviceId, CancellationToken cancellation);
 	Task<bool> ExtendAsync(string deviceName, string contextUri, IReadOnlyList<string> trackUris, CancellationToken cancellation);

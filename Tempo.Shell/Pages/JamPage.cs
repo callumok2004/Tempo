@@ -59,7 +59,14 @@ public sealed class JamPage : ScrollPage
 		Refresh();
 
 		_ = Task.Run(async () => {
-			bool ok = await action(CancellationToken.None);
+			bool ok = false;
+
+			try {
+				ok = await action(CancellationToken.None);
+			}
+			catch (Exception exception) {
+				Tempo.Core.Log.Write($"Jam action failed: {exception.Message}");
+			}
 
 			Host.Post(() => {
 				_busy = false;

@@ -8,6 +8,7 @@ public static class VirtualKey
 	public const uint Control = 0x11;
 	public const uint Escape = 0x1B;
 	public const uint Space = 0x20;
+	public const uint F4 = 0x73;
 	public const uint PageUp = 0x21;
 	public const uint PageDown = 0x22;
 	public const uint End = 0x23;

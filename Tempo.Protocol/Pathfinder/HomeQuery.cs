@@ -11,12 +11,17 @@ public static class HomeQuery
 
 	private static string Zone => TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out string? iana) ? iana : "UTC";
 
+	private static string Excerpt(JsonDocument document) {
+		string text = document.RootElement.GetRawText();
+		return text[..Math.Min(text.Length, 300)];
+	}
+
 	public static async Task<HomeSection[]> FetchAsync(PathfinderClient client, CancellationToken cancellation) {
 		string variables = $"{{\"homeEndUserIntegration\":\"INTEGRATION_DESKTOP\",\"timeZone\":{JsonSerializer.Serialize(Zone, PathfinderJson.Default.String)},\"sp_t\":\"\",\"facet\":\"\",\"sectionItemsLimit\":10,\"includeEpisodeContentRatingsV2\":false,\"includeHomeChapterVideoCards\":false}}";
 		using JsonDocument document = await client.QueryAsync("home", variables, cancellation);
 
 		if (!TryPath(document.RootElement, out JsonElement sections, "data", "home", "sectionContainer", "sections", "items")) {
-			Log.Write($"Home: unexpected response {document.RootElement.GetRawText()[..Math.Min(document.RootElement.GetRawText().Length, 300)]}");
+			Log.Write($"Home: unexpected response {Excerpt(document)}");
 			return [];
 		}
 
@@ -87,7 +92,7 @@ public static class HomeQuery
 			using JsonDocument document = await client.QueryAsync("homeSection", variables, cancellation);
 
 			if (!TryPath(document.RootElement, out JsonElement sections, "data", "homeSections", "sections") || sections.ValueKind != JsonValueKind.Array || sections.GetArrayLength() == 0 || !TryPath(sections[0], out JsonElement items, "sectionItems", "items")) {
-				Log.Write($"Home: unexpected section response {document.RootElement.GetRawText()[..Math.Min(document.RootElement.GetRawText().Length, 300)]}");
+				Log.Write($"Home: unexpected section response {Excerpt(document)}");
 				break;
 			}
 

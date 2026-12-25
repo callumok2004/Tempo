@@ -30,6 +30,7 @@ public sealed class UiSystem : IUiSystem
 	private int _clickCount;
 	private float _cursorX;
 	private float _cursorY;
+	private bool _cursorInside;
 
 	public UiSystem(Action<PixelRect> repaint, Action requestFrame, Func<float> scale, Func<KeyModifiers> modifiers) {
 		RepaintSink = repaint;
@@ -56,7 +57,23 @@ public sealed class UiSystem : IUiSystem
 
 	public Action<CursorCode>? CursorChanged { get; set; }
 
-	public bool IsThinking => _thinking.Count > 0 || _ticks.Count > 0;
+	public const long NoWake = 0;
+	public const long ContinuousWake = -1;
+
+	public Action? WakeChanged { get; set; }
+
+	public long NextWake {
+		get {
+			if (_thinking.Count > 0 || _flashes.Count > 0 || _paints.Count > 0) return ContinuousWake;
+
+			long next = NoWake;
+
+			foreach ((_, _, long due) in _ticks)
+				if (next == NoWake || due < next) next = due;
+
+			return next;
+		}
+	}
 
 	public float GetScale() => ScaleSource();
 
@@ -215,9 +232,16 @@ public sealed class UiSystem : IUiSystem
 		return Root.IsWithinTraverse(x, y);
 	}
 
+	private void RefreshHover() {
+		if (!_cursorInside || _capture is not null || _pressed is not null || ReferenceEquals(HitTest(_cursorX, _cursorY), _mouseOver)) return;
+
+		InternalCursorMoved(_cursorX, _cursorY);
+	}
+
 	public bool InternalCursorMoved(float x, float y) {
 		_cursorX = x;
 		_cursorY = y;
+		_cursorInside = true;
 
 		Panel? target = _capture ?? HitTest(x, y);
 
@@ -239,6 +263,7 @@ public sealed class UiSystem : IUiSystem
 	}
 
 	public void InternalCursorExited() {
+		_cursorInside = false;
 		Panel? previous = _mouseOver;
 		_mouseOver = null;
 		previous?.OnCursorExited();
@@ -426,6 +451,9 @@ public sealed class UiSystem : IUiSystem
 
 		if (thinking && !present) _thinking.Add(panel);
 		else if (!thinking && present) _thinking.Remove(panel);
+		else return;
+
+		WakeChanged?.Invoke();
 	}
 
 	public void AddTickSignal(Panel panel, int intervalMilliseconds) {
@@ -433,6 +461,7 @@ public sealed class UiSystem : IUiSystem
 
 		long interval = Math.Max(1, intervalMilliseconds) * Stopwatch.Frequency / 1000;
 		_ticks.Add((panel, interval, Stopwatch.GetTimestamp() + interval));
+		WakeChanged?.Invoke();
 	}
 
 	public void RemoveTickSignal(Panel panel) => _ticks.RemoveAll(entry => ReferenceEquals(entry.Panel, panel));
@@ -440,11 +469,14 @@ public sealed class UiSystem : IUiSystem
 	public void RunFrame(float deltaSeconds) {
 		FadeFlashes();
 
-		for (int i = _thinking.Count - 1; i >= 0; i--) _thinking[i].OnThink(deltaSeconds);
+		for (int i = _thinking.Count - 1; i >= 0; i--)
+			if (i < _thinking.Count) _thinking[i].OnThink(deltaSeconds);
 
 		long now = Stopwatch.GetTimestamp();
 
-		for (int i = 0; i < _ticks.Count; i++) {
+		for (int i = _ticks.Count - 1; i >= 0; i--) {
+			if (i >= _ticks.Count) continue;
+
 			(Panel panel, long interval, long next) = _ticks[i];
 
 			if (now < next) continue;
@@ -490,6 +522,8 @@ public sealed class UiSystem : IUiSystem
 		Root.Solve();
 
 		foreach ((Panel popup, _) in _popups) popup.Solve();
+
+		RefreshHover();
 	}
 
 	private static readonly Color ModalBackdrop = new(0f, 0f, 0f, 0.3f);

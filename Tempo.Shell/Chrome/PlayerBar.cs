@@ -71,9 +71,15 @@ public sealed class PlayerBar : Panel
 		if (Player.GetTrack() is not { } track) return;
 
 		string uri = track.Uri;
-		_saved = !_saved;
-		_ = _saved ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None);
+		bool saved = _saved = !_saved;
 		Repaint();
+
+		SavedItems.Set(uri, saved, () => {
+			if (_savedFor != uri) return;
+
+			_saved = !saved;
+			Repaint();
+		});
 	}
 
 	private void CheckSaved(string uri) {
@@ -194,7 +200,8 @@ public sealed class PlayerBar : Panel
 	private float _textWidth;
 	private bool _saved;
 	private string? _savedFor;
-	private string? _laidOutFor;
+	private TrackInfo? _laidOutTrack;
+	private string? _laidOutQuality;
 
 	private float MeasureText() {
 		if (Ui?.GetFonts() is not { } fonts || Player.GetTrack() is not { } track) return 0f;
@@ -272,10 +279,11 @@ public sealed class PlayerBar : Panel
 
 		Images.Draw(painter, track?.CoverUrl, coverX, coverY, cover, cover, Lucid.Radius * scale, this);
 
-		string layoutKey = track is null ? string.Empty : $"{track.Uri}|{track.Name}|{string.Join(", ", track.Artists)}|{Player.GetQuality()}";
+		string? quality = track is null ? null : Player.GetQuality();
 
-		if (layoutKey != _laidOutFor) {
-			_laidOutFor = layoutKey;
+		if (!ReferenceEquals(track, _laidOutTrack) || quality != _laidOutQuality) {
+			_laidOutTrack = track;
+			_laidOutQuality = quality;
 			InvalidateLayout();
 		}
 
@@ -286,7 +294,6 @@ public sealed class PlayerBar : Panel
 		string title = track?.Name ?? "Nothing playing";
 		Span<Range> titleLines = stackalloc Range[2];
 		int titleCount = Wrap(titleFont, title, textWidth, titleLines);
-		string? quality = track is null ? null : Player.GetQuality();
 		int lineCount = titleCount + 1 + (quality is null ? 0 : 1);
 		float lineTop = ScreenY + ((Tall - (lineCount * line)) / 2f);
 

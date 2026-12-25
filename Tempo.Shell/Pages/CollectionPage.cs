@@ -31,6 +31,7 @@ public sealed class CollectionPage : ScrollPage
 	private readonly PageKit _kit;
 	private readonly TableHeader _table;
 
+	private TimeSpan _total;
 	private SortColumn _sort;
 	private bool _descending;
 	private Collection? _collection;
@@ -64,6 +65,7 @@ public sealed class CollectionPage : ScrollPage
 		_tracks.Clear();
 		_original.Clear();
 		_items.Clear();
+		_total = TimeSpan.Zero;
 		_sort = SortColumn.None;
 		_status = "Loading...";
 		_selected = -1;
@@ -105,7 +107,12 @@ public sealed class CollectionPage : ScrollPage
 
 						_collection ??= collection;
 						_original.AddRange(collection.Tracks);
-						ApplySort();
+
+						foreach (CollectionTrack track in collection.Tracks) _total += track.Duration;
+
+						if (_sort == SortColumn.None) Append(collection.Tracks);
+						else ApplySort();
+
 						_status = null;
 						Refresh();
 					});
@@ -117,6 +124,8 @@ public sealed class CollectionPage : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
 					_status = $"Couldn't load this page: {exception.Message}";
 					Refresh();
 				});
@@ -130,7 +139,7 @@ public sealed class CollectionPage : ScrollPage
 
 	private void ApplySort() {
 		_tracks.Clear();
-		_tracks.AddRange(_original);
+		_items.Clear();
 
 		Comparison<CollectionTrack>? comparison = _sort switch {
 			SortColumn.Title => (a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase),
@@ -140,23 +149,26 @@ public sealed class CollectionPage : ScrollPage
 			_ => null,
 		};
 
-		if (comparison is not null) {
-			List<CollectionTrack> sorted = [.. _tracks.Order(Comparer<CollectionTrack>.Create(comparison))];
-
-			if (_descending) sorted.Reverse();
-
-			_tracks.Clear();
-			_tracks.AddRange(sorted);
+		if (comparison is null) {
+			Append(_original);
+			return;
 		}
 
+		List<CollectionTrack> sorted = [.. _original.Order(Comparer<CollectionTrack>.Create(comparison))];
+
+		if (_descending) sorted.Reverse();
+
+		Append(sorted);
+	}
+
+	private void Append(IReadOnlyList<CollectionTrack> tracks) {
 		bool album = _collection?.Kind == LibraryKind.Album;
 		bool added = ShowsAdded;
-		_items.Clear();
 
-		for (int i = 0; i < _tracks.Count; i++) {
-			CollectionTrack track = _tracks[i];
+		foreach (CollectionTrack track in tracks) {
+			_tracks.Add(track);
 			string? date = added && track.AddedAt is { } at ? Added(at) : null;
-			_items.Add(new TrackItem(track.Uri, track.Name, track.ImageUrl, track.ArtistNames, track.ArtistUris, track.Artists, track.Album, track.AlbumUri, date, track.Duration, track.Playable, false, album ? track.Number : i + 1));
+			_items.Add(new TrackItem(track.Uri, track.Name, track.ImageUrl, track.ArtistNames, track.ArtistUris, track.Artists, track.Album, track.AlbumUri, date, track.Duration, track.Playable, false, album ? track.Number : _tracks.Count));
 		}
 	}
 
@@ -189,10 +201,7 @@ public sealed class CollectionPage : ScrollPage
 		else Player.Play(Uri);
 	}
 
-	private bool IsPlayingHere() {
-		string? playing = Player.GetTrack()?.Uri;
-		return playing is not null && _tracks.Exists(track => track.Uri == playing);
-	}
+	private bool IsPlayingHere() => Uri is { } uri && Playback.IsContext(uri);
 
 	private void PlayTrack(int index) {
 		if (index < 0 || index >= _tracks.Count || !_tracks[index].Playable) return;
@@ -336,12 +345,8 @@ public sealed class CollectionPage : ScrollPage
 	}
 
 	private string Meta(Collection collection, bool withOwner) {
-		TimeSpan total = TimeSpan.Zero;
-
-		foreach (CollectionTrack track in _tracks) total += track.Duration;
-
 		string songs = collection.TotalCount == 1 ? "1 song" : $"{collection.TotalCount.ToString("N0", CultureInfo.InvariantCulture)} songs";
-		string length = total.TotalHours >= 1 ? $"{(int)total.TotalHours} hr {total.Minutes} min" : $"{total.Minutes} min {total.Seconds} sec";
+		string length = _total.TotalHours >= 1 ? $"{(int)_total.TotalHours} hr {_total.Minutes} min" : $"{_total.Minutes} min {_total.Seconds} sec";
 		string owner = collection.Kind == LibraryKind.LikedSongs ? Session.GetUsername() ?? string.Empty : collection.Owner;
 		string year = collection.Year is { Length: > 0 } value ? $" • {value}" : string.Empty;
 
@@ -355,22 +360,14 @@ public sealed class CollectionPage : ScrollPage
 	private void ToggleSave() {
 		if (Uri is not { } uri) return;
 
-		_saved = !_saved;
-		bool saved = _saved;
+		bool saved = _saved = !_saved;
 		Repaint();
 
-		_ = Task.Run(async () => {
-			try {
-				await (saved ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None));
-				Host.Post(() => ContextMenus.LibraryChanged?.Invoke());
-			}
-			catch (Exception exception) {
-				Tempo.Core.Log.Write($"Library save failed: {exception.Message}");
-				Host.Post(() => {
-					_saved = !saved;
-					Repaint();
-				});
-			}
+		SavedItems.Set(uri, saved, () => {
+			if (Uri != uri) return;
+
+			_saved = !saved;
+			Repaint();
 		});
 	}
 
@@ -399,12 +396,16 @@ public sealed class CollectionPage : ScrollPage
 		}, moreX, centre - (glyph / 2f), glyph);
 	}
 
+	private static string Ago(int count, string unit) => count == 1 ? $"1 {unit} ago" : $"{count} {unit}s ago";
+
 	private static string Added(DateTimeOffset date) {
 		TimeSpan age = DateTimeOffset.UtcNow - date;
 
-		if (age.TotalDays < 1) return age.TotalHours < 1 ? $"{Math.Max(1, (int)age.TotalMinutes)} minutes ago" : $"{(int)age.TotalHours} hours ago";
+		if (age.TotalHours < 1) return Ago(Math.Max(1, (int)age.TotalMinutes), "minute");
 
-		if (age.TotalDays < 30) return (int)age.TotalDays == 1 ? "1 day ago" : $"{(int)age.TotalDays} days ago";
+		if (age.TotalDays < 1) return Ago((int)age.TotalHours, "hour");
+
+		if (age.TotalDays < 30) return Ago((int)age.TotalDays, "day");
 
 		return date.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
 	}

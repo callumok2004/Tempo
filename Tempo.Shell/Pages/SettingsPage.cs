@@ -84,6 +84,12 @@ public sealed class SettingsPage : ScrollPage
 
 	protected override float WheelStep => 60f;
 
+	public void Activate() {
+		if (!_measuring) _cacheSize = null;
+
+		Refresh();
+	}
+
 	private static AudioSettings Current => Player.GetAudioSettings();
 
 	private void SetCrossfade(float value) {
@@ -195,6 +201,8 @@ public sealed class SettingsPage : ScrollPage
 
 	private static readonly string CacheDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tempo");
 
+	private static readonly EnumerationOptions CacheFiles = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
+
 	private void MeasureCache() {
 		_measuring = true;
 
@@ -202,13 +210,16 @@ public sealed class SettingsPage : ScrollPage
 			long size = 0;
 			long[] parts = new long[CacheParts.Length + 1];
 
-			if (Directory.Exists(CacheDirectory)) {
-				foreach (FileInfo file in new DirectoryInfo(CacheDirectory).EnumerateFiles("*", SearchOption.AllDirectories)) {
+			try {
+				foreach (FileInfo file in new DirectoryInfo(CacheDirectory).EnumerateFiles("*", CacheFiles)) {
 					size += file.Length;
 					string relative = Path.GetRelativePath(CacheDirectory, file.FullName);
 					int part = Array.FindIndex(CacheParts, entry => relative.StartsWith(entry.Folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
 					parts[part < 0 ? CacheParts.Length : part] += file.Length;
 				}
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+				Log.Write($"Cache size: {exception.Message}");
 			}
 
 			Host.Post(() => {
@@ -227,18 +238,17 @@ public sealed class SettingsPage : ScrollPage
 
 		_ = Task.Run(() => {
 			foreach (string folder in (ReadOnlySpan<string>)["images", Path.Combine("soloist", "cache")]) {
-				string path = Path.Combine(CacheDirectory, folder);
-
-				if (!Directory.Exists(path)) continue;
-
-				foreach (FileInfo file in new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories)) {
-					try {
-						file.Delete();
+				try {
+					foreach (FileInfo file in new DirectoryInfo(Path.Combine(CacheDirectory, folder)).EnumerateFiles("*", CacheFiles)) {
+						try {
+							file.Delete();
+						}
+						catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+						}
 					}
-					catch (IOException) {
-					}
-					catch (UnauthorizedAccessException) {
-					}
+				}
+				catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+					Log.Write($"Cache clear: {exception.Message}");
 				}
 			}
 

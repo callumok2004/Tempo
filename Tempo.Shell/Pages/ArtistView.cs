@@ -18,6 +18,8 @@ public sealed class ArtistView : ScrollPage
 
 	private ArtistPage? _artist;
 	private TrackItem[] _top = [];
+	private string _about = string.Empty;
+	private readonly TextWrap _aboutLines = new();
 	private CancellationTokenSource? _load;
 	private string? _status;
 	private int _selected = -1;
@@ -55,12 +57,14 @@ public sealed class ArtistView : ScrollPage
 				catch (Exception exception) when (exception is not OperationCanceledException) {
 				}
 
+				string about = artist.Biography is { Length: > 0 } biography ? StripTags(biography) : string.Empty;
 				TrackItem[] top = [.. artist.TopTracks.Select((track, index) => new TrackItem(track.Track.Uri, track.Track.Name, track.Track.ImageUrl, [], [], string.Empty, null, null, track.PlayCount > 0 ? track.PlayCount.ToString("N0", CultureInfo.InvariantCulture) : null, track.Track.Duration, true, track.Explicit, index + 1))];
 
 				Host.Post(() => {
 					if (load.IsCancellationRequested) return;
 
 					_artist = artist;
+					_about = about;
 					_top = top;
 					_following = following;
 					_status = null;
@@ -71,6 +75,8 @@ public sealed class ArtistView : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
 					_status = $"Couldn't load this artist: {exception.Message}";
 					Refresh();
 				});
@@ -85,7 +91,7 @@ public sealed class ArtistView : ScrollPage
 		return true;
 	}
 
-	private bool IsPlayingHere() => Uri is not null && Player.GetContextUri() == Uri;
+	private bool IsPlayingHere() => Uri is { } uri && Playback.IsContext(uri);
 
 	private void PlayTrack(int index) {
 		if (_artist is not { } artist || Uri is null || index < 0 || index >= artist.TopTracks.Length) return;
@@ -103,9 +109,15 @@ public sealed class ArtistView : ScrollPage
 	private void ToggleFollow() {
 		if (Uri is not { } uri) return;
 
-		_following = !_following;
-		_ = (_following ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None)).ContinueWith(_ => Host.Post(Refresh));
+		bool following = _following = !_following;
 		Refresh();
+
+		SavedItems.Set(uri, following, () => {
+			if (Uri != uri) return;
+
+			_following = !following;
+			Refresh();
+		});
 	}
 
 	protected override float Arrange(float top) {
@@ -251,10 +263,14 @@ public sealed class ArtistView : ScrollPage
 
 		if (artist.Followers > 0) painter.Text(painter.GetUi(15f, strong: true), $"{artist.Followers.ToString("N0", CultureInfo.InvariantCulture)} followers", left + (24f * scale), textY, 24f * scale, Theme.Foreground);
 
-		if (artist.Biography is { Length: > 0 } biography) {
-			painter.PushClip(left + (24f * scale), textY + (28f * scale), width - (48f * scale), (height * 0.4f) - (52f * scale));
-			painter.Text(painter.GetUi(14f), StripTags(biography), left + (24f * scale), textY + (28f * scale), 22f * scale, Theme.DescriptionForeground);
-			painter.PopClip();
+		if (_about.Length > 0) {
+			ITextFont body = painter.GetUi(14f);
+			float lineY = textY + (28f * scale);
+
+			foreach (string line in _aboutLines.Lines(body, _about, width - (48f * scale), 4)) {
+				painter.Text(body, line, left + (24f * scale), lineY, 22f * scale, Theme.DescriptionForeground);
+				lineY += 22f * scale;
+			}
 		}
 
 		return y + height + (24f * scale);

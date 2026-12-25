@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -12,6 +13,8 @@ namespace Tempo.Protocol;
 public sealed class Session : ISession, IDisposable
 {
 	private const int AuthToken = 3;
+	private const int TryAnotherAccessPoint = 2;
+	private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(5);
 	private const int CpuX86_64 = 2;
 	private const int OsWindows = 1;
 
@@ -30,19 +33,29 @@ public sealed class Session : ISession, IDisposable
 	private string? _error;
 	private int _lastAuthError;
 	private OAuthToken? _token;
+	private Task<OAuthToken>? _acquiring;
+	private bool _signedOut;
 
 	public void Start() {
+		CancellationTokenSource cancellation = new();
+
 		lock (_gate) {
 			if (_cancellation is not null) return;
 
-			_cancellation = new CancellationTokenSource();
+			_cancellation = cancellation;
+			_signedOut = false;
 		}
 
-		_ = RunAsync(_cancellation.Token);
+		_ = RunAsync(cancellation);
 	}
 
 	public void SignOut() {
-		StoredCredentials.Clear();
+		lock (_gate) {
+			_signedOut = true;
+			_token = null;
+			StoredCredentials.Clear();
+		}
+
 		Stop();
 		_username = null;
 		SetState(SessionState.Disconnected);
@@ -67,22 +80,29 @@ public sealed class Session : ISession, IDisposable
 	public Task SendAsync(byte command, ReadOnlyMemory<byte> payload, CancellationToken cancellation) =>
 		_connection is { } connection ? connection.SendAsync(command, payload, cancellation) : throw new InvalidOperationException("Session is not connected.");
 
-	private async Task RunAsync(CancellationToken cancellation) {
+	private async Task RunAsync(CancellationTokenSource source) {
+		CancellationToken cancellation = source.Token;
+
 		try {
 			for (int retry = 0; ; retry++) {
 				bool connected = false;
+				ApConnection? connection = null;
 
 				try {
 					SetState(SessionState.Connecting);
 
-					ApConnection connection = await ConnectAsync(cancellation);
+					connection = await ConnectAsync(cancellation);
 					_connection = connection;
 
 					SetState(SessionState.SigningIn);
 
-					OAuthToken token = await AcquireTokenAsync(cancellation);
+					OAuthToken token = await AcquireAsync().WaitAsync(cancellation);
 
-					if (!await LoginAsync(connection, AuthToken, Encoding.UTF8.GetBytes(token.AccessToken), cancellation)) throw new InvalidOperationException(_error ?? "Spotify rejected the sign-in.");
+					if (!await LoginAsync(connection, AuthToken, Encoding.UTF8.GetBytes(token.AccessToken), cancellation)) {
+						if (_lastAuthError == TryAnotherAccessPoint) throw new IOException(_error);
+
+						throw new InvalidOperationException(_error ?? "Spotify rejected the sign-in.");
+					}
 
 					_error = null;
 					connected = true;
@@ -91,67 +111,80 @@ public sealed class Session : ISession, IDisposable
 
 					await ReceiveLoopAsync(connection, cancellation);
 				}
-				catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException && !cancellation.IsCancellationRequested && retry < 5) {
+				catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or HttpRequestException or TimeoutException or OperationCanceledException && !cancellation.IsCancellationRequested) {
 					Log.Write($"Session connection dropped{(connected ? "" : " while connecting")}: {exception.Message}; reconnecting");
-					if (_connection is { } dropped) await dropped.DisposeAsync();
-
-					_connection = null;
-					await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 1 << retry)), cancellation);
 				}
+				finally {
+					if (connection is not null) {
+						Interlocked.CompareExchange(ref _connection, null, connection);
+						await connection.DisposeAsync();
+					}
+				}
+
+				await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(retry, 5))), cancellation);
 			}
 		}
 		catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
 		}
+		catch (Exception exception) when (cancellation.IsCancellationRequested) {
+			Log.Write($"Session stopped: {exception.Message}");
+		}
 		catch (Exception exception) {
 			Log.Write($"Session failed: {exception}");
 			_error = exception.Message;
-			SetState(SessionState.Failed);
-		}
-		finally {
+
 			lock (_gate) {
-				_cancellation?.Dispose();
-				_cancellation = null;
+				if (ReferenceEquals(_cancellation, source)) _cancellation = null;
 			}
+
+			SetState(SessionState.Failed);
 		}
 	}
 
-	private async Task<OAuthToken> AcquireTokenAsync(CancellationToken cancellation) {
+	private Task<OAuthToken> AcquireAsync() {
+		lock (_gate) {
+			if (_signedOut) return Task.FromException<OAuthToken>(new HttpRequestException("Not signed in to Spotify."));
+
+			if (_token is { } token && IsFresh(token)) return Task.FromResult(token);
+
+			if (_acquiring is { IsCompleted: false } running) return running;
+
+			bool interactive = _cancellation is not null;
+			CancellationToken cancellation = _cancellation?.Token ?? CancellationToken.None;
+			return _acquiring = Task.Run(() => AcquireTokenAsync(interactive, cancellation));
+		}
+	}
+
+	private async Task<OAuthToken> AcquireTokenAsync(bool interactive, CancellationToken cancellation) {
 		for (int attempt = 0; attempt < 2; attempt++) {
 			if (StoredCredentials.LoadRefreshToken() is not { } refresh) break;
 
 			try {
-				return Remember(await OAuthFlow.RefreshAsync(_http, refresh, cancellation));
+				return Remember(await OAuthFlow.RefreshAsync(_http, refresh, CancellationToken.None));
 			}
-			catch (HttpRequestException exception) {
+			catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized) {
 				Log.Write($"Token refresh failed: {exception.Message}");
 				await Task.Delay(500, cancellation);
 			}
 		}
 
+		if (!interactive) throw new HttpRequestException("Not signed in to Spotify.");
+
 		return Remember(await OAuthFlow.SignInAsync(_http, cancellation));
 	}
 
-	private readonly SemaphoreSlim _refresh = new(1, 1);
+	private static bool IsFresh(OAuthToken token) => token.Expires > DateTimeOffset.UtcNow.AddMinutes(1);
 
-	public async Task<string> GetAccessTokenAsync(CancellationToken cancellation) {
-		if (_token is { } token && token.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return token.AccessToken;
-
-		await _refresh.WaitAsync(cancellation);
-
-		try {
-			if (_token is { } fresh && fresh.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return fresh.AccessToken;
-
-			return (await AcquireTokenAsync(cancellation)).AccessToken;
-		}
-		finally {
-			_refresh.Release();
-		}
-	}
+	public async Task<string> GetAccessTokenAsync(CancellationToken cancellation) => _token is { } token && IsFresh(token) ? token.AccessToken : (await AcquireAsync().WaitAsync(cancellation)).AccessToken;
 
 	private OAuthToken Remember(OAuthToken token) {
-		_token = token;
-		StoredCredentials.SaveRefreshToken(token.RefreshToken);
-		return token;
+		lock (_gate) {
+			if (_signedOut) throw new HttpRequestException("Not signed in to Spotify.");
+
+			_token = token;
+			StoredCredentials.SaveRefreshToken(token.RefreshToken);
+			return token;
+		}
 	}
 
 	private async Task<ApConnection> ConnectAsync(CancellationToken cancellation) {
@@ -166,7 +199,7 @@ public sealed class Session : ISession, IDisposable
 			}
 		}
 
-		throw new InvalidOperationException($"Could not reach a Spotify access point: {last?.Message}");
+		throw new IOException($"Could not reach a Spotify access point: {last?.Message}");
 	}
 
 	private async Task<bool> LoginAsync(ApConnection connection, int type, byte[] data, CancellationToken cancellation) {
@@ -203,7 +236,7 @@ public sealed class Session : ISession, IDisposable
 
 	private async Task ReceiveLoopAsync(ApConnection connection, CancellationToken cancellation) {
 		while (!cancellation.IsCancellationRequested) {
-			(byte command, byte[] payload) = await connection.ReceiveAsync(cancellation);
+			(byte command, byte[] payload) = await connection.ReceiveAsync(cancellation).WaitAsync(IdleTimeout, cancellation);
 
 			switch (command) {
 				case PacketType.Ping:
@@ -235,10 +268,14 @@ public sealed class Session : ISession, IDisposable
 	}
 
 	private void Stop() {
-		lock (_gate) _cancellation?.Cancel();
+		CancellationTokenSource? cancellation;
 
-		_connection?.DisposeAsync();
-		_connection = null;
+		lock (_gate) {
+			cancellation = _cancellation;
+			_cancellation = null;
+		}
+
+		cancellation?.Cancel();
 	}
 
 	public void Dispose() {

@@ -23,6 +23,8 @@ public static class Layout
 	public static void SetList(string key, IEnumerable<string> values) => SetText(key, string.Join('\n', values));
 
 	public static void SetText(string key, string? value) {
+		if (GetText(key) == value) return;
+
 		if (value is null) Values.Remove(key);
 		else Values[key] = value;
 

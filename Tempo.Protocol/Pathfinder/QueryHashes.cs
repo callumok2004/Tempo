@@ -14,7 +14,10 @@ public sealed partial class QueryHashes(HttpClient http)
 
 	private static string CachePath => Path.Combine(UserData.Directory, "pathfinder.json");
 
+	private const long RefreshIntervalMs = 300_000;
+
 	private readonly SemaphoreSlim _refresh = new(1, 1);
+	private long? _refreshed;
 	private Dictionary<string, string>? _hashes;
 
 	[GeneratedRegex("\"([A-Za-z0-9]+)\",\"(?:query|mutation)\",\"([0-9a-f]{64})\"")]
@@ -37,6 +40,8 @@ public sealed partial class QueryHashes(HttpClient http)
 		await _refresh.WaitAsync(cancellation);
 
 		try {
+			if (_refreshed is { } last && Environment.TickCount64 - last < RefreshIntervalMs) return;
+
 			Dictionary<string, string> hashes = [];
 
 			string page = await GetStringAsync(WebPlayer, cancellation);
@@ -58,6 +63,7 @@ public sealed partial class QueryHashes(HttpClient http)
 			}
 
 			_hashes = hashes;
+			_refreshed = Environment.TickCount64;
 			Log.Write($"Pathfinder: scraped {hashes.Count} query hashes");
 
 			try {

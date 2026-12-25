@@ -51,7 +51,7 @@ public sealed class ClientToken(HttpClient http)
 		ProtoReader reader = new(payload);
 
 		while (reader.Next()) {
-			if (reader.Field == 3) throw new InvalidOperationException("Spotify asked for a client-token challenge, which Tempo does not answer yet.");
+			if (reader.Field == 3) throw new InvalidDataException("Spotify asked for a client-token challenge, which Tempo does not answer yet.");
 
 			if (reader.Field != 2) continue;
 

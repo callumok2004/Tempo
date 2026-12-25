@@ -22,14 +22,15 @@ public sealed class HeaderImage(Panel owner)
 
 		if (Images.Get(url, 640, owner) is not { } cover) return;
 
+		_url = url;
+		_width = width;
+		_height = height;
+
 		IImage? backdrop = Renders.CreateBackdrop(cover, width, height, Blur, Brightness, Saturation);
 
 		if (_backdrop is not null) Renders.ReleaseImage(_backdrop);
 
 		_backdrop = backdrop;
-		_url = url;
-		_width = width;
-		_height = height;
 		owner.Repaint();
 	}
 
@@ -39,7 +40,7 @@ public sealed class HeaderImage(Panel owner)
 		int w = Math.Max(1, (int)width);
 		int h = Math.Max(1, (int)height);
 
-		if ((url != _url || w != _width || h != _height || _backdrop is null) && !_pending && Images.Get(url, 640, owner) is not null) {
+		if ((url != _url || w != _width || h != _height) && !_pending && Images.Get(url, 640, owner) is not null) {
 			_pending = true;
 			Host.Post(() => Build(url, w, h));
 		}

@@ -97,6 +97,8 @@ public sealed class TrackView : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (load.IsCancellationRequested) return;
+
 					_status = $"Couldn't load this song: {exception.Message}";
 					Refresh();
 				});
@@ -124,9 +126,15 @@ public sealed class TrackView : ScrollPage
 	private void ToggleSave() {
 		if (Uri is not { } uri) return;
 
-		_saved = !_saved;
-		_ = _saved ? Catalog.SaveAsync([uri], CancellationToken.None) : Catalog.RemoveAsync([uri], CancellationToken.None);
+		bool saved = _saved = !_saved;
 		Refresh();
+
+		SavedItems.Set(uri, saved, () => {
+			if (Uri != uri) return;
+
+			_saved = !saved;
+			Refresh();
+		});
 	}
 
 	private void PlayPopular(int index) {

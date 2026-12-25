@@ -18,8 +18,6 @@ public sealed class EntityCard : Panel
 		_play = new GlyphButton("play", 20f, () => {
 			if (Entity is { } entity) Playback.Toggle(entity);
 		}) {
-			Fill = Theme.ButtonBackground,
-			FillForeground = Theme.ButtonForeground,
 			IconSource = () => Entity is { } entity && Playback.IsPlaying(entity.Uri) ? "pause" : "play",
 			ShowWhen = () => Entity is { Kind: not (EntityKind.Profile or EntityKind.Genre or EntityKind.Query) } entity && (Hovered || Playback.IsCurrent(entity.Uri)),
 		};
@@ -124,6 +122,9 @@ public sealed class EntityCard : Panel
 
 	public override void Paint(IPainter painter) {
 		if (Entity is not { } entity) return;
+
+		_play.Fill = Theme.ButtonBackground;
+		_play.FillForeground = Theme.ButtonForeground;
 
 		float scale = Scale;
 		bool hover = Hovered;

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
@@ -19,7 +20,7 @@ public sealed class ContentService : IContent, IDisposable
 	private readonly ISession _session;
 	private static readonly TimeSpan LyricTimeout = TimeSpan.FromSeconds(4);
 
-	private readonly HttpClient _http = new();
+	private readonly HttpClient _http = new(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
 	private readonly ClientToken _clientToken;
 
 	public ContentService(ISession session) {
@@ -51,9 +52,9 @@ public sealed class ContentService : IContent, IDisposable
 
 		using JsonDocument document = JsonDocument.Parse(text);
 		JsonElement root = document.RootElement;
-		Entity[] following = await PeopleAsync(id, "following", cancellation);
-		Entity[] followers = await PeopleAsync(id, "followers", cancellation);
-		return new ProfilePage(uri, Str(root, "name"), Str(root, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, Int(root, "followers_count"), Int(root, "following_count"), Int(root, "total_public_playlists_count"), Items(root, "public_playlists", EntityKind.Playlist), Items(root, "recently_played_artists", EntityKind.Artist)) { Following = following, Followers = followers };
+		Task<Entity[]> following = PeopleAsync(id, "following", cancellation);
+		Task<Entity[]> followers = PeopleAsync(id, "followers", cancellation);
+		return new ProfilePage(uri, Str(root, "name"), Str(root, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, Int(root, "followers_count"), Int(root, "following_count"), Int(root, "total_public_playlists_count"), Items(root, "public_playlists", EntityKind.Playlist), Items(root, "recently_played_artists", EntityKind.Artist)) { Following = await following, Followers = await followers };
 	}
 
 	private async Task<Entity[]> PeopleAsync(string id, string section, CancellationToken cancellation) {

@@ -18,22 +18,22 @@ public sealed partial class ConnectState
 	public void OnQueueChanged(Action handler) => _queueChanged += handler;
 
 	private void ReadQueue(JsonElement state) {
-		if (!state.TryGetProperty("next_tracks", out JsonElement next) || next.ValueKind != JsonValueKind.Array) return;
-
 		List<QueueTrack> tracks = [];
 
-		foreach (JsonElement track in next.EnumerateArray()) {
-			if (track.ValueKind != JsonValueKind.Object || Text(track, "uri") is not { Length: > 0 } uri) continue;
+		if (state.TryGetProperty("next_tracks", out JsonElement next) && next.ValueKind == JsonValueKind.Array) {
+			foreach (JsonElement track in next.EnumerateArray()) {
+				if (track.ValueKind != JsonValueKind.Object || Text(track, "uri") is not { Length: > 0 } uri) continue;
 
-			Dictionary<string, string> metadata = [];
+				Dictionary<string, string> metadata = [];
 
-			if (track.TryGetProperty("metadata", out JsonElement values) && values.ValueKind == JsonValueKind.Object) {
-				foreach (JsonProperty value in values.EnumerateObject()) {
-					if (value.Value.ValueKind == JsonValueKind.String) metadata[value.Name] = value.Value.GetString()!;
+				if (track.TryGetProperty("metadata", out JsonElement values) && values.ValueKind == JsonValueKind.Object) {
+					foreach (JsonProperty value in values.EnumerateObject()) {
+						if (value.Value.ValueKind == JsonValueKind.String) metadata[value.Name] = value.Value.GetString()!;
+					}
 				}
-			}
 
-			tracks.Add(new QueueTrack(Text(track, "uid"), uri, Text(track, "provider"), metadata));
+				tracks.Add(new QueueTrack(Text(track, "uid"), uri, Text(track, "provider"), metadata));
+			}
 		}
 
 		_previousTracks = state.TryGetProperty("prev_tracks", out JsonElement previous) && previous.ValueKind == JsonValueKind.Array ? JsonSerializer.SerializeToUtf8Bytes(previous) : "[]"u8.ToArray();
@@ -41,9 +41,27 @@ public sealed partial class ConnectState
 		string? description = state.TryGetProperty("context_metadata", out JsonElement context) && context.ValueKind == JsonValueKind.Object && Text(context, "context_description") is { Length: > 0 } text ? text : null;
 		string? provider = state.TryGetProperty("track", out JsonElement current) && current.ValueKind == JsonValueKind.Object && Text(current, "provider") is { Length: > 0 } source ? source : null;
 
-		if (current.ValueKind == JsonValueKind.Object && current.TryGetProperty("metadata", out JsonElement playing) && playing.ValueKind == JsonValueKind.Object && (Text(playing, "lexicon_set_type") == "your_dj" || (context.ValueKind == JsonValueKind.Object && Text(context, "lexicon_set_type") == "your_dj"))) description = string.Join(" • ", new[] { Text(playing, "station_title"), Text(playing, "station_subtitle") }.Where(static part => part.Length > 0)) is { Length: > 0 } station ? station : description;
+		if (current.ValueKind == JsonValueKind.Object && current.TryGetProperty("metadata", out JsonElement playing) && playing.ValueKind == JsonValueKind.Object && (Text(playing, "lexicon_set_type") == "your_dj" || (context.ValueKind == JsonValueKind.Object && Text(context, "lexicon_set_type") == "your_dj"))) description = Station(playing) ?? description;
 		_queue = new PlayerQueue(Text(state, "queue_revision"), description, provider, [.. tracks]);
 		_queueChanged?.Invoke();
+	}
+
+	private static string? Station(JsonElement track) {
+		string title = Text(track, "station_title");
+		string subtitle = Text(track, "station_subtitle") is { Length: > 0 } text ? text : BasedOn(track);
+
+		if (title.Length == 0) return subtitle.Length > 0 ? subtitle : null;
+
+		return subtitle.Length > 0 ? $"{title} • {subtitle}" : title;
+	}
+
+	private static string BasedOn(JsonElement track) {
+		string name = Text(track, "source.seed_track_name");
+		string artist = Text(track, "source.seed_artist_name");
+
+		if (name.Length == 0) return artist.Length > 0 ? $"Based on {artist}" : string.Empty;
+
+		return artist.Length > 0 ? $"Based on {name} by {artist}" : $"Based on {name}";
 	}
 
 	public async Task<bool> SkipToAsync(string deviceName, string uid, string uri, CancellationToken cancellation) {

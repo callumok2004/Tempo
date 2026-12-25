@@ -10,7 +10,7 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 {
 	private const string Endpoint = "https://api-partner.spotify.com/pathfinder/v2/query";
 
-	private readonly HttpClient _http = new();
+	private readonly HttpClient _http = new(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
 	private QueryHashes? _hashes;
 
 	private QueryHashes Hashes => _hashes ??= new QueryHashes(_http);
@@ -44,7 +44,10 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
 			JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
 
-			if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) Tempo.Core.Log.Write($"Pathfinder {operation}: {errors.GetRawText()[..Math.Min(errors.GetRawText().Length, 300)]}");
+			if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) {
+				string text = errors.GetRawText();
+				Tempo.Core.Log.Write($"Pathfinder {operation}: {text.AsSpan(0, Math.Min(text.Length, 300))}");
+			}
 
 			return document;
 		}

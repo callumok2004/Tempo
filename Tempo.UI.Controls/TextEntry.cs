@@ -169,7 +169,7 @@ public sealed class TextEntry : Panel
 	public override void OnKillFocus(Panel? newFocus) {
 		RemoveTickSignal();
 		_dragMode = 0;
-		(FocusLost ?? Submitted)?.Invoke();
+		FocusLost?.Invoke();
 		Repaint();
 	}
 
@@ -211,7 +211,7 @@ public sealed class TextEntry : Panel
 
 			case VirtualKey.Back:
 				if (HasSelection) Replace([], EditKind.Deleting);
-				else if (_caret > 0) Delete(control ? WordLeft(_caret) : _caret - 1, _caret);
+				else if (_caret > 0) Delete(control ? WordLeft(_caret) : Previous(_caret), _caret);
 
 				return true;
 
@@ -221,19 +221,19 @@ public sealed class TextEntry : Panel
 
 			case VirtualKey.Delete:
 				if (HasSelection) Replace([], EditKind.Deleting);
-				else if (_caret < _length) Delete(_caret, control ? WordRight(_caret) : _caret + 1);
+				else if (_caret < _length) Delete(_caret, control ? WordRight(_caret) : Following(_caret));
 
 				return true;
 
 			case VirtualKey.Left:
 				if (!shift && HasSelection && !control) MoveTo(SelectionStart, false);
-				else MoveTo(control ? WordLeft(_caret) : _caret - 1, shift);
+				else MoveTo(control ? WordLeft(_caret) : Previous(_caret), shift);
 
 				return true;
 
 			case VirtualKey.Right:
 				if (!shift && HasSelection && !control) MoveTo(SelectionEnd, false);
-				else MoveTo(control ? WordRight(_caret) : _caret + 1, shift);
+				else MoveTo(control ? WordRight(_caret) : Following(_caret), shift);
 
 				return true;
 
@@ -415,6 +415,10 @@ public sealed class TextEntry : Panel
 
 		return (start, end);
 	}
+
+	private int Previous(int index) => index >= 2 && char.IsSurrogatePair(_buffer[index - 2], _buffer[index - 1]) ? index - 2 : index - 1;
+
+	private int Following(int index) => index + 1 < _length && char.IsSurrogatePair(_buffer[index], _buffer[index + 1]) ? index + 2 : index + 1;
 
 	private int WordLeft(int index) {
 		while (index > 0 && char.IsWhiteSpace(_buffer[index - 1]) && _buffer[index - 1] != '\n') index--;

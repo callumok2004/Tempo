@@ -67,7 +67,14 @@ public static class OAuthFlow
 		await using CancellationTokenRegistration registration = cancellation.Register(listener.Stop);
 
 		while (true) {
-			HttpListenerContext context = await listener.GetContextAsync();
+			HttpListenerContext context;
+
+			try {
+				context = await listener.GetContextAsync();
+			}
+			catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException && cancellation.IsCancellationRequested) {
+				throw new OperationCanceledException(cancellation);
+			}
 
 			if (context.Request.Url?.AbsolutePath != "/login") {
 				context.Response.StatusCode = 404;

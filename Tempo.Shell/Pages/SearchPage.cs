@@ -14,8 +14,6 @@ public sealed class SearchPage : ScrollPage
 		("Artists", r => r.Artists),
 		("Albums", r => r.Albums),
 		("Playlists", r => r.Playlists),
-		("Podcasts & Shows", r => r.Podcasts),
-		("Episodes", r => r.Episodes),
 		("Profiles", r => r.Profiles),
 		("Genres & Moods", r => r.Genres),
 	];
@@ -70,6 +68,8 @@ public sealed class SearchPage : ScrollPage
 			}
 			catch (Exception exception) {
 				Host.Post(() => {
+					if (search.IsCancellationRequested) return;
+
 					_status = $"Search failed: {exception.Message}";
 					Refresh();
 				});
@@ -141,7 +141,7 @@ public sealed class SearchPage : ScrollPage
 		float songsX = left + topWidth + (24f * scale);
 		float songsWidth = width - topWidth - (24f * scale);
 
-		if (results.Top is { } best) {
+		if (results.Top is { Kind: not (EntityKind.Podcast or EntityKind.Episode) } best) {
 			Section(painter, "Top result", left, y);
 			_kit.Featured(best, EntityRow.Describe(best), left, y + (PageKit.SectionTitle * scale), topWidth, 220f * scale);
 		}
@@ -153,7 +153,7 @@ public sealed class SearchPage : ScrollPage
 
 		y += (PageKit.SectionTitle + 236f) * scale;
 
-		foreach ((string title, Entity[] items) in (ReadOnlySpan<(string, Entity[])>)[("Artists", results.Artists), ("Albums", results.Albums), ("Playlists", results.Playlists), ("Podcasts", results.Podcasts), ("Episodes", results.Episodes), ("Profiles", results.Profiles)]) y = _kit.Cards(painter, title, null, items, y);
+		foreach ((string title, Entity[] items) in (ReadOnlySpan<(string, Entity[])>)[("Artists", results.Artists), ("Albums", results.Albums), ("Playlists", results.Playlists), ("Profiles", results.Profiles)]) y = _kit.Cards(painter, title, null, items, y);
 
 		return y;
 	}

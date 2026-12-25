@@ -42,8 +42,18 @@ public static unsafe partial class Clipboard
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static partial bool GlobalUnlock(nint handle);
 
+	private static bool Open() {
+		for (int attempt = 0; attempt < 5; attempt++) {
+			if (OpenClipboard(0)) return true;
+
+			Thread.Sleep(5);
+		}
+
+		return false;
+	}
+
 	public static string GetText() {
-		if (!IsClipboardFormatAvailable(UnicodeText) || !OpenClipboard(0)) return string.Empty;
+		if (!IsClipboardFormatAvailable(UnicodeText) || !Open()) return string.Empty;
 
 		try {
 			nint handle = GetClipboardData(UnicodeText);
@@ -65,7 +75,7 @@ public static unsafe partial class Clipboard
 	}
 
 	public static bool SetText(ReadOnlySpan<char> text) {
-		if (!OpenClipboard(0)) return false;
+		if (!Open()) return false;
 
 		try {
 			EmptyClipboard();

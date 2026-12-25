@@ -94,6 +94,11 @@ public sealed class TrackRow : Panel
 		else Tooltip.Leave(this);
 	}
 
+	private void TogglePlay() {
+		if (IsCurrent && Player.GetState() is PlaybackState.Playing or PlaybackState.Paused) Player.TogglePause();
+		else Play?.Invoke(this);
+	}
+
 	public override bool OnMousePressed(MouseButton button, float x, float y) {
 		if (Item is not { } item) return false;
 
@@ -113,7 +118,7 @@ public sealed class TrackRow : Panel
 			return true;
 		}
 
-		if (OverNumber(x)) Play?.Invoke(this);
+		if (OverNumber(x)) TogglePlay();
 		else Select?.Invoke(this);
 
 		if (DragMoved is null) return true;
@@ -126,6 +131,8 @@ public sealed class TrackRow : Panel
 
 	public override bool OnMouseDoublePressed(MouseButton button, float x, float y) {
 		if (button != MouseButton.Left) return OnMousePressed(button, x, y);
+
+		if (OverNumber(x)) return true;
 
 		if (!_links.Press(x, y)) Play?.Invoke(this);
 
@@ -257,32 +264,26 @@ public sealed class TrackRow : Panel
 	}
 
 	private bool _ticking;
-	private bool _wasPlaying;
 
 	private bool IsCurrent => Item is { } item && item.Uri == Player.GetTrack()?.Uri;
 
+	private bool Animates => ShowNumber && IsCurrent && Player.GetState() == PlaybackState.Playing;
+
 	public override void OnTick() {
-		if (!IsShowing || !IsCurrent) {
+		if (!IsShowing || !Animates) {
 			_ticking = false;
 			RemoveTickSignal();
-			RepaintIcon();
-			return;
 		}
 
-		bool playing = Player.GetState() == PlaybackState.Playing;
-
-		if (playing || playing != _wasPlaying) RepaintIcon();
-
-		_wasPlaying = playing;
+		RepaintIcon();
 	}
 
 	private void RepaintIcon() => Repaint(Inset, 0f, 32f * Scale, Tall);
 
 	private void Track() {
-		if (_ticking || !ShowNumber || !IsCurrent) return;
+		if (_ticking || !Animates) return;
 
 		_ticking = true;
-		_wasPlaying = Player.GetState() == PlaybackState.Playing;
 		AddTickSignal(50);
 	}
 

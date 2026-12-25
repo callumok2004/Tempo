@@ -6,6 +6,8 @@ namespace Tempo.Render;
 
 public sealed class Image : IImage, IDisposable
 {
+	private const uint MaxBitmapSize = 16384;
+
 	private D2D.ID2D1Bitmap _bitmap;
 	private bool _disposed;
 
@@ -54,14 +56,17 @@ public sealed class Image : IImage, IDisposable
 
 	public static Image? Decode(RenderDevice device, string filePath) {
 		try {
-			return Decode(device, File.ReadAllBytes(filePath), 0);
+			using DecodedImage? decoded = Decode(File.ReadAllBytes(filePath), 0);
+			return decoded is null ? null : Create(device, decoded);
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 			return null;
 		}
 	}
 
-	public static Image? Decode(RenderDevice device, byte[] data, int maxSize) {
+	public static DecodedImage? Decode(byte[] data, int maxSize) {
+		DecodedImage? decoded = null;
+
 		try {
 			using Vortice.WIC.IWICImagingFactory factory = new();
 			using Vortice.WIC.IWICStream stream = factory.CreateStream(data);
@@ -73,12 +78,13 @@ public sealed class Image : IImage, IDisposable
 
 			frame.GetSize(out uint sourceWidth, out uint sourceHeight);
 
-			uint limit = maxSize > 0 ? Math.Min((uint)maxSize, device.Context.MaximumBitmapSize) : device.Context.MaximumBitmapSize;
+			uint limit = maxSize > 0 ? Math.Min((uint)maxSize, MaxBitmapSize) : MaxBitmapSize;
 			double shrink = Math.Min(1d, Math.Min((double)limit / Math.Max(1u, sourceWidth), (double)limit / Math.Max(1u, sourceHeight)));
 
 			if (shrink >= 1d) {
-				D2D.ID2D1Bitmap bitmap = device.Context.CreateBitmapFromWicBitmap(converter, null);
-				return new Image(bitmap, (int)sourceWidth, (int)sourceHeight, (int)sourceWidth, (int)sourceHeight);
+				decoded = new DecodedImage((int)sourceWidth, (int)sourceHeight, (int)sourceWidth, (int)sourceHeight);
+				converter.CopyPixels(decoded.Stride, decoded.ByteCount, decoded.Pixels);
+				return decoded;
 			}
 
 			uint width = Math.Max(1u, (uint)(sourceWidth * shrink));
@@ -87,10 +93,23 @@ public sealed class Image : IImage, IDisposable
 			using Vortice.WIC.IWICBitmapScaler scaler = factory.CreateBitmapScaler();
 			scaler.Initialize(converter, width, height, Vortice.WIC.BitmapInterpolationMode.Fant);
 
-			D2D.ID2D1Bitmap scaled = device.Context.CreateBitmapFromWicBitmap(scaler, null);
-			return new Image(scaled, (int)width, (int)height, (int)sourceWidth, (int)sourceHeight);
+			decoded = new DecodedImage((int)width, (int)height, (int)sourceWidth, (int)sourceHeight);
+			scaler.CopyPixels(decoded.Stride, decoded.ByteCount, decoded.Pixels);
+			return decoded;
 		}
 		catch (Exception exception) when (exception is SharpGen.Runtime.SharpGenException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) {
+			decoded?.Dispose();
+			return null;
+		}
+	}
+
+	public static Image? Create(RenderDevice device, DecodedImage decoded) {
+		try {
+			D2D.BitmapProperties1 properties = new(new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied));
+			D2D.ID2D1Bitmap bitmap = device.Context.CreateBitmap(new Vortice.Mathematics.SizeI(decoded.GetWidth(), decoded.GetHeight()), decoded.Pixels, decoded.Stride, properties);
+			return new Image(bitmap, decoded.GetWidth(), decoded.GetHeight(), decoded.SourceWidth, decoded.SourceHeight);
+		}
+		catch (SharpGen.Runtime.SharpGenException) {
 			return null;
 		}
 	}

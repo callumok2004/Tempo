@@ -137,6 +137,8 @@ public sealed partial class ProcessTree
 	}
 
 	private unsafe void CollectDescendants() {
+		if (_names.Count > 64 && _names.Count > _all.Count * 2) _names.Clear();
+
 		_found.Clear();
 		_all.Clear();
 		_found.Add((_root, 0, 0));
@@ -151,7 +153,9 @@ public sealed partial class ProcessTree
 			for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) {
 				_all.Add((entry.ProcessId, entry.ParentProcessId));
 
-				if (!_names.ContainsKey(entry.ProcessId)) _names[entry.ProcessId] = new string(entry.ExeFile, 0, IndexOfNull(entry.ExeFile, 260));
+				ReadOnlySpan<char> name = new(entry.ExeFile, IndexOfNull(entry.ExeFile, 260));
+
+				if (!_names.TryGetValue(entry.ProcessId, out string? known) || !name.SequenceEqual(known)) _names[entry.ProcessId] = name.ToString();
 			}
 		}
 		finally {

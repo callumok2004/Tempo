@@ -103,6 +103,7 @@ public sealed class PageKit
 		glyph.Clicked = action;
 		glyph.Fill = null;
 		glyph.Active = false;
+		glyph.Tip = null;
 		glyph.Foreground = Theme.DescriptionForeground;
 		glyph.SetBounds(x, y, size, size);
 		return glyph;
@@ -220,12 +221,10 @@ public sealed class PageKit
 		float x0 = (left ?? Left) - inset;
 		float area = (width ?? Width) + (inset * 2f);
 
-		for (int i = first; i < items.Count; i++) {
+		for (int i = first + Math.Max(0, (int)(-y / row)); i < items.Count; i++) {
 			float rowY = y + ((i - first) * row);
 
 			if (rowY > _owner.Tall) break;
-
-			if (rowY + row < 0f) continue;
 
 			int index = i;
 			TrackRow track = _rows.Take();

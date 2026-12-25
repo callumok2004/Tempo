@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -18,13 +19,15 @@ public sealed partial class ConnectState : IConnect, IDisposable
 	private const string FallbackDealer = "dealer.spotify.com";
 
 	private readonly ISession _session;
-	private readonly HttpClient _http = new();
+	private readonly HttpClient _http = new(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
 	private readonly ClientToken _clientToken;
 	private readonly SemaphoreSlim _gate = new(1, 1);
 	private readonly CancellationTokenSource _lifetime = new();
 	private readonly string _deviceId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
 
 	private ClientWebSocket? _dealer;
+	private TaskCompletionSource<string>? _greeting;
+	private int _reconnecting;
 	private string? _connectionId;
 	private string? _sessionId;
 	private Dictionary<string, string> _devices = [];
@@ -38,27 +41,31 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 	public async Task<bool> PlayAsync(string deviceName, string contextUri, string? contextUrl, IReadOnlyList<string> trackUris, string trackUri, string origin, CancellationToken cancellation) {
 		try {
-			await EnsureRegisteredAsync(cancellation);
+			for (int attempt = 0; ; attempt++) {
+				await EnsureRegisteredAsync(cancellation);
 
-			if (!_devices.TryGetValue(deviceName, out string? target)) {
-				await RegisterAsync(cancellation);
+				if (!_devices.TryGetValue(deviceName, out string? target)) {
+					await RegisterAsync(cancellation);
 
-				if (!_devices.TryGetValue(deviceName, out target)) {
-					Log.Write($"Connect: {deviceName} not in cluster ({string.Join(", ", _devices.Keys)})");
-					return false;
+					if (!_devices.TryGetValue(deviceName, out target)) {
+						Log.Write($"Connect: {deviceName} not in cluster ({string.Join(", ", _devices.Keys)})");
+						return false;
+					}
 				}
+
+				using HttpRequestMessage request = await CreateAsync(HttpMethod.Post, $"{Endpoint}/v1/player/command/from/{_deviceId}/to/{target}", PlayBody(contextUri, contextUrl, trackUris, trackUri, origin), cancellation);
+				using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+
+				if (response.IsSuccessStatusCode) return true;
+
+				Log.Write($"Connect: play {(int)response.StatusCode} {await Snippet(response, cancellation)}");
+
+				if (response.StatusCode != HttpStatusCode.NotFound) return false;
+
+				_devices = [];
+
+				if (attempt > 0) return false;
 			}
-
-			using HttpRequestMessage request = await CreateAsync(HttpMethod.Post, $"{Endpoint}/v1/player/command/from/{_deviceId}/to/{target}", PlayBody(contextUri, contextUrl, trackUris, trackUri, origin), cancellation);
-			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-
-			if (response.IsSuccessStatusCode) return true;
-
-			Log.Write($"Connect: play {(int)response.StatusCode} {await Snippet(response, cancellation)}");
-
-			if (response.StatusCode == System.Net.HttpStatusCode.NotFound) _devices = [];
-
-			return false;
 		}
 		catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or OperationCanceledException or InvalidDataException) {
 			Log.Write($"Connect: play failed: {exception.Message}");
@@ -160,6 +167,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 		try {
 			if (_dealer is not { State: WebSocketState.Open }) await ConnectDealerAsync(cancellation);
+			else if (_devices.Count > 0) return;
 
 			await RegisterAsync(cancellation);
 		}
@@ -169,19 +177,60 @@ public sealed partial class ConnectState : IConnect, IDisposable
 	}
 
 	private async Task ConnectDealerAsync(CancellationToken cancellation) {
-		_dealer?.Dispose();
+		ClientWebSocket? previous = _dealer;
+		_dealer = null;
+		_connectionId = null;
+		previous?.Dispose();
 
 		string token = await _session.GetAccessTokenAsync(cancellation);
+		TaskCompletionSource<string> greeting = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		ClientWebSocket socket = new();
-		await socket.ConnectAsync(new Uri($"wss://{await ResolveDealerAsync(cancellation)}/?access_token={token}"), cancellation);
-		_dealer = socket;
-		_connectionId = null;
-		_ = Task.Run(() => ReceiveAsync(socket));
+		socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+		socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(20);
+
+		try {
+			await socket.ConnectAsync(new Uri($"wss://{await ResolveDealerAsync(cancellation)}/?access_token={token}"), cancellation);
+			_greeting = greeting;
+			_ = Task.Run(() => ReceiveAsync(socket));
+			_connectionId = await greeting.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellation);
+			_dealer = socket;
+		}
+		catch (Exception exception) {
+			socket.Dispose();
+
+			if (exception is TimeoutException) throw new InvalidDataException("Dealer sent no connection id.");
+
+			throw;
+		}
+
 		_ = Task.Run(() => PingAsync(socket));
+	}
 
-		for (int i = 0; i < 50 && _connectionId is null; i++) await Task.Delay(100, cancellation);
+	public void Attach() {
+		if (_dealer is not { State: WebSocketState.Open }) _ = ReconnectAsync();
+	}
 
-		if (_connectionId is null) throw new InvalidDataException("Dealer sent no connection id.");
+	private async Task ReconnectAsync() {
+		if (Interlocked.Exchange(ref _reconnecting, 1) == 1) return;
+
+		try {
+			for (int retry = 0; ; retry++) {
+				try {
+					await EnsureRegisteredAsync(_lifetime.Token);
+					return;
+				}
+				catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or InvalidDataException or OperationCanceledException && !_lifetime.IsCancellationRequested) {
+					if (retry == 0) Log.Write($"Connect: dealer connection failed: {exception.Message}; retrying");
+				}
+
+				await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 1 << Math.Min(retry, 6))), _lifetime.Token);
+			}
+		}
+		catch (Exception exception) when (exception is OperationCanceledException or ObjectDisposedException) {
+		}
+		finally {
+			Volatile.Write(ref _reconnecting, 0);
+		}
 	}
 
 	private async Task<string> ResolveDealerAsync(CancellationToken cancellation) {
@@ -216,8 +265,14 @@ public sealed partial class ConnectState : IConnect, IDisposable
 				message.ResetWrittenCount();
 			}
 		}
-		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException) {
+		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException or ObjectDisposedException) {
 		}
+
+		if (_lifetime.IsCancellationRequested || !ReferenceEquals(socket, _dealer)) return;
+
+		Log.Write("Connect: dealer dropped; reconnecting");
+		socket.Dispose();
+		await ReconnectAsync();
 	}
 
 	private Action? _libraryChanged;
@@ -230,7 +285,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 			using JsonDocument document = JsonDocument.ParseValue(ref reader);
 			JsonElement root = document.RootElement;
 
-			if (_connectionId is null && root.TryGetProperty("headers", out JsonElement headers) && headers.TryGetProperty("Spotify-Connection-Id", out JsonElement id)) _connectionId = id.GetString();
+			if (_connectionId is null && root.TryGetProperty("headers", out JsonElement headers) && headers.TryGetProperty("Spotify-Connection-Id", out JsonElement id) && id.GetString() is { Length: > 0 } connection) _greeting?.TrySetResult(connection);
 
 			if (root.TryGetProperty("payloads", out JsonElement payloads) && payloads.ValueKind == JsonValueKind.Array && payloads.GetArrayLength() > 0 && payloads[0].ValueKind == JsonValueKind.Object && payloads[0].TryGetProperty("cluster", out JsonElement cluster)) ReadCluster(cluster);
 
@@ -239,7 +294,8 @@ public sealed partial class ConnectState : IConnect, IDisposable
 			if (path.Contains("social-connect", StringComparison.Ordinal)) _ = RefreshJamAsync(_lifetime.Token);
 			else if (path.StartsWith("hm://playlist/v2/user/", StringComparison.Ordinal) && path.EndsWith("/rootlist", StringComparison.Ordinal)) _libraryChanged?.Invoke();
 		}
-		catch (JsonException) {
+		catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException) {
+			Log.Write($"Connect: bad dealer message: {exception.Message}");
 		}
 	}
 
@@ -252,7 +308,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 				await socket.SendAsync(ping, WebSocketMessageType.Text, true, _lifetime.Token);
 			}
 		}
-		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException) {
+		catch (Exception exception) when (exception is WebSocketException or OperationCanceledException or ObjectDisposedException) {
 		}
 	}
 
@@ -325,7 +381,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 			Log.Write($"Connect: transfer {(int)response.StatusCode} {await Snippet(response, cancellation)}");
 			return false;
 		}
-		catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or InvalidDataException) {
+		catch (Exception exception) when (exception is HttpRequestException or WebSocketException or JsonException or OperationCanceledException or InvalidDataException) {
 			Log.Write($"Connect: transfer failed: {exception.Message}");
 			return false;
 		}

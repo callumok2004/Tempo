@@ -23,6 +23,7 @@ public sealed class ProcessExplorer : Panel
 
 	private IReadOnlyList<ProcessUsage> _rows = [];
 	private int _scroll;
+	private int _wheel;
 	private int _hover = -1;
 	private uint _selected;
 
@@ -98,7 +99,10 @@ public sealed class ProcessExplorer : Panel
 
 	public override bool OnMouseWheeled(int delta, float x, float y) {
 		int previous = _scroll;
-		_scroll = Math.Clamp(_scroll - (delta / 120 * 3), 0, Math.Max(0, _rows.Count - MaxRows));
+		_wheel += delta;
+		int rows = _wheel / 40;
+		_wheel -= rows * 40;
+		_scroll = Math.Clamp(_scroll - rows, 0, Math.Max(0, _rows.Count - MaxRows));
 
 		if (_scroll != previous) Repaint();
 

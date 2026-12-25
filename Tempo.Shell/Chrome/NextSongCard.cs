@@ -17,7 +17,7 @@ public sealed class NextSongCard : Panel
 
 	public NextSongCard() => Cursor = CursorCode.Hand;
 
-	public TrackInfo? Next => Player.GetUpcomingTracks() is [var next, ..] ? next : null;
+	public TrackInfo? Next => Player.GetQueue() is [var next, ..] ? next.Track : null;
 
 	public override void OnCursorEntered() => Repaint();
 

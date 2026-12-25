@@ -29,7 +29,7 @@ public static class LrcLib
 
 		if (root.TryGetProperty("syncedLyrics", out JsonElement synced) && synced.GetString() is { Length: > 0 } lrc) return new Lyrics(true, Parse(lrc), "LRCLIB");
 
-		if (root.TryGetProperty("plainLyrics", out JsonElement plain) && plain.GetString() is { Length: > 0 } text) return new Lyrics(false, [.. text.Split('\n').Select(line => new LyricLine(TimeSpan.Zero, line.TrimEnd('\r')))], "LRCLIB");
+		if (root.TryGetProperty("plainLyrics", out JsonElement plain) && plain.GetString() is { Length: > 0 } text) return new Lyrics(false, [.. text.Split('\n').Select(static line => new LyricLine(TimeSpan.Zero, line.TrimEnd('\r')))], "LRCLIB");
 
 		return null;
 	}
@@ -65,26 +65,35 @@ public static class LrcLib
 
 		if (chosen.TryGetProperty("syncedLyrics", out JsonElement lrc) && lrc.GetString() is { Length: > 0 } text) return new Lyrics(true, Parse(text), "LRCLIB");
 
-		if (chosen.TryGetProperty("plainLyrics", out JsonElement plain) && plain.GetString() is { Length: > 0 } words) return new Lyrics(false, [.. words.Split('\n').Select(line => new LyricLine(TimeSpan.Zero, line.TrimEnd('\r')))], "LRCLIB");
+		if (chosen.TryGetProperty("plainLyrics", out JsonElement plain) && plain.GetString() is { Length: > 0 } words) return new Lyrics(false, [.. words.Split('\n').Select(static line => new LyricLine(TimeSpan.Zero, line.TrimEnd('\r')))], "LRCLIB");
 
 		return null;
 	}
 
 	public static LyricLine[] Parse(string lrc) {
 		List<LyricLine> lines = [];
+		List<TimeSpan> starts = [];
 
 		foreach (string raw in lrc.Split('\n')) {
-			ReadOnlySpan<char> line = raw.AsSpan().TrimEnd('\r');
+			ReadOnlySpan<char> line = raw.AsSpan().Trim();
+			starts.Clear();
 
-			if (line.Length < 10 || line[0] != '[') continue;
+			while (line.Length > 0 && line[0] == '[') {
+				int close = line.IndexOf(']');
 
-			int close = line.IndexOf(']');
+				if (close < 0 || !TimeSpan.TryParseExact(line[1..close], [@"mm\:ss\.ff", @"mm\:ss\.fff", @"mm\:ss"], CultureInfo.InvariantCulture, out TimeSpan start)) break;
 
-			if (close < 0 || !TimeSpan.TryParseExact(line[1..close], [@"mm\:ss\.ff", @"mm\:ss\.fff", @"mm\:ss"], CultureInfo.InvariantCulture, out TimeSpan start)) continue;
+				starts.Add(start);
+				line = line[(close + 1)..].TrimStart();
+			}
 
-			lines.Add(new LyricLine(start, line[(close + 1)..].Trim().ToString()));
+			if (starts.Count == 0) continue;
+
+			string words = line.ToString();
+
+			foreach (TimeSpan start in starts) lines.Add(new LyricLine(start, words));
 		}
 
-		return [.. lines];
+		return [.. lines.OrderBy(static line => line.Start)];
 	}
 }
