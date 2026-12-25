@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 using Tempo.Common.Spotify;
@@ -36,7 +37,7 @@ public sealed partial class ConnectState
 			}
 		}
 
-		_previousTracks = state.TryGetProperty("prev_tracks", out JsonElement previous) && previous.ValueKind == JsonValueKind.Array ? JsonSerializer.SerializeToUtf8Bytes(previous) : "[]"u8.ToArray();
+		_previousTracks = state.TryGetProperty("prev_tracks", out JsonElement previous) && previous.ValueKind == JsonValueKind.Array ? JsonMarshal.GetRawUtf8Value(previous).ToArray() : "[]"u8.ToArray();
 
 		string? description = state.TryGetProperty("context_metadata", out JsonElement context) && context.ValueKind == JsonValueKind.Object && Text(context, "context_description") is { Length: > 0 } text ? text : null;
 		string? provider = state.TryGetProperty("track", out JsonElement current) && current.ValueKind == JsonValueKind.Object && Text(current, "provider") is { Length: > 0 } source ? source : null;

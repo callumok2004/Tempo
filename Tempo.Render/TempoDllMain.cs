@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Tempo.Render;
 
-[TempoComponent]
 public static class TempoDllMain
 {
 	[Dependency] public static IRenderDevice Device { get; private set; } = null!;

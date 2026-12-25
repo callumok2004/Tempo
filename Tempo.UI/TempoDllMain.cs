@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Tempo.UI;
 
-[TempoComponent]
 public static class TempoDllMain
 {
 	[Dependency] public static IAppWindow Window { get; private set; } = null!;

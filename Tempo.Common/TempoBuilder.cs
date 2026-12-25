@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Tempo.Common;
@@ -6,34 +7,27 @@ namespace Tempo.Common;
 public sealed class TempoBuilder
 {
 	private const BindingFlags StaticMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+	private const DynamicallyAccessedMemberTypes ModuleMembers = DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties;
 
 	private readonly ServiceCollection _services = [];
-	private readonly List<Assembly> _assemblies = [];
-	private readonly List<Type> _components = [];
+	private readonly List<Module> _modules = [];
 	private readonly Dictionary<Type, object> _published = [];
 
 	public TempoBuilder() => _services.AddSingleton(this);
 
 	public IServiceProvider? Services { get; private set; }
 
-	public TempoBuilder WithAssembly(string name) {
-		try {
-			_assemblies.Add(Assembly.Load(name));
-		}
-		catch (Exception exception) when (exception is FileNotFoundException or BadImageFormatException) {
-		}
-
+	public TempoBuilder WithModule([DynamicallyAccessedMembers(ModuleMembers)] Type type) {
+		_modules.Add(new Module(type));
 		return this;
 	}
 
-	public TempoBuilder WithAssemblyOf<T>() => Then(() => _assemblies.Add(typeof(T).Assembly));
-
-	public TempoBuilder WithComponent<TService, TImplementation>()
+	public TempoBuilder WithComponent<TService, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>()
 		where TService : class
 		where TImplementation : class, TService
 		=> Then(() => _services.AddSingleton<TService, TImplementation>());
 
-	public TempoBuilder WithComponent<TImplementation>()
+	public TempoBuilder WithComponent<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>()
 		where TImplementation : class
 		=> Then(() => _services.AddSingleton<TImplementation>());
 
@@ -52,14 +46,7 @@ public sealed class TempoBuilder
 		=> Then(() => _services.AddSingleton<TService>(resolve));
 
 	public IServiceProvider Build() {
-		foreach (Assembly assembly in Distinct(_assemblies)) {
-			foreach (Type type in assembly.GetTypes()) {
-				if (type.GetCustomAttribute<TempoComponentAttribute>() is null) continue;
-
-				_components.Add(type);
-				type.GetMethod("Link", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, [_services]);
-			}
-		}
+		foreach (Module module in _modules) module.Type.GetMethod("Link", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, [_services]);
 
 		Services = _services.BuildServiceProvider(new ServiceProviderOptions {
 			ValidateOnBuild = false,
@@ -76,7 +63,7 @@ public sealed class TempoBuilder
 		=> Then(() => _published[typeof(TService)] = instance);
 
 	public void Inject() {
-		foreach (Type component in _components) Inject(component);
+		foreach (Module module in _modules) Inject(module.Type);
 	}
 
 	private object? Resolve(Type type) =>
@@ -87,25 +74,22 @@ public sealed class TempoBuilder
 		return this;
 	}
 
-	private static IEnumerable<Assembly> Distinct(List<Assembly> assemblies) {
-		HashSet<Assembly> seen = [];
-
-		foreach (Assembly assembly in assemblies) {
-			if (seen.Add(assembly)) yield return assembly;
-		}
-	}
-
-	private void Inject(Type component) {
-		foreach (FieldInfo field in component.GetFields(StaticMembers)) {
+	private void Inject([DynamicallyAccessedMembers(ModuleMembers)] Type module) {
+		foreach (FieldInfo field in module.GetFields(StaticMembers)) {
 			if (field.GetCustomAttribute<DependencyAttribute>() is null) continue;
 
 			if (Resolve(field.FieldType) is { } value) field.SetValue(null, value);
 		}
 
-		foreach (PropertyInfo property in component.GetProperties(StaticMembers)) {
+		foreach (PropertyInfo property in module.GetProperties(StaticMembers)) {
 			if (property.GetCustomAttribute<DependencyAttribute>() is null) continue;
 
 			if (Resolve(property.PropertyType) is { } value) property.GetSetMethod(nonPublic: true)?.Invoke(null, [value]);
 		}
+	}
+
+	private sealed class Module([DynamicallyAccessedMembers(ModuleMembers)] Type type)
+	{
+		[DynamicallyAccessedMembers(ModuleMembers)] public Type Type { get; } = type;
 	}
 }

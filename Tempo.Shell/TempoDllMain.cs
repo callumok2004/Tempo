@@ -14,7 +14,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Tempo.Shell;
 
-[TempoComponent]
 public static class TempoDllMain
 {
 	[Dependency] public static IUiHost Host { get; private set; } = null!;

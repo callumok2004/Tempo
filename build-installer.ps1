@@ -18,9 +18,9 @@ function Step([string] $text) { Write-Host "`n=== $text ===" -ForegroundColor Cy
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $app | Out-Null
 
-Step "Publishing Tempo $version (self-contained, ReadyToRun)"
+Step "Publishing Tempo $version (Native AOT)"
 dotnet publish (Join-Path $root 'Tempo.Launcher\Tempo.Launcher.csproj') -c Release -r win-x64 --self-contained true --nologo `
-	-p:PublishReadyToRun=true -p:DebugType=none -p:SatelliteResourceLanguages=en -p:TempoDev=false -p:Version=$version -o $app
+	-p:PublishAot=true -p:DebugType=none -p:CopyOutputSymbolsToPublishDirectory=false -p:SatelliteResourceLanguages=en -p:TempoDev=false -p:Version=$version -o $app
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 
 Step 'Compiling installer'
