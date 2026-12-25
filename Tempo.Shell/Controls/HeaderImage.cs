@@ -10,12 +10,23 @@ public sealed class HeaderImage(Panel owner)
 	private const float Brightness = 0.8f;
 	private const float Saturation = 1.5f;
 	private const float Opacity = 0.8f;
+	private const int SettleMs = 150;
 
 	private IImage? _backdrop;
 	private string? _url;
 	private int _width;
 	private int _height;
+	private int _nextWidth;
+	private int _nextHeight;
 	private bool _pending;
+	private Debounce? _settled;
+
+	private void Settled() {
+		if (_url is null || (_nextWidth == _width && _nextHeight == _height)) return;
+
+		Build(_url, _nextWidth, _nextHeight);
+		(_nextWidth, _nextHeight) = (_width, _height);
+	}
 
 	private void Build(string url, int width, int height) {
 		_pending = false;
@@ -23,8 +34,8 @@ public sealed class HeaderImage(Panel owner)
 		if (Images.Get(url, 640, owner) is not { } cover) return;
 
 		_url = url;
-		_width = width;
-		_height = height;
+		(_width, _height) = (width, height);
+		(_nextWidth, _nextHeight) = (width, height);
 
 		IImage? backdrop = Renders.CreateBackdrop(cover, width, height, Blur, Brightness, Saturation);
 
@@ -40,9 +51,15 @@ public sealed class HeaderImage(Panel owner)
 		int w = Math.Max(1, (int)width);
 		int h = Math.Max(1, (int)height);
 
-		if ((url != _url || w != _width || h != _height) && !_pending && Images.Get(url, 640, owner) is not null) {
-			_pending = true;
-			Host.Post(() => Build(url, w, h));
+		if (url != _url) {
+			if (!_pending && Images.Get(url, 640, owner) is not null) {
+				_pending = true;
+				Host.Post(() => Build(url, w, h));
+			}
+		}
+		else if (w != _nextWidth || h != _nextHeight) {
+			(_nextWidth, _nextHeight) = (w, h);
+			(_settled ??= new Debounce(Settled, SettleMs)).Restart();
 		}
 
 		if (_backdrop is null || _url != url) return false;

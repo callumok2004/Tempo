@@ -11,12 +11,14 @@ public sealed class NowPlayingLook(Panel root)
 	private const float Brightness = 0.4f;
 	private const float Saturation = 1.5f;
 	private const int CoverDecodeSize = 640;
+	private const int SettleMs = 150;
 
 	private string? _coverUrl;
 	private IImage? _cover;
 	private IImage? _backdrop;
 	private int _width;
 	private int _height;
+	private Debounce? _settled;
 
 	public IImage? Backdrop => _backdrop;
 
@@ -58,7 +60,9 @@ public sealed class NowPlayingLook(Panel root)
 
 		_width = width;
 		_height = height;
-		Host.Post(Rebuild);
+
+		if (_backdrop is null) Host.Post(Rebuild);
+		else (_settled ??= new Debounce(Rebuild, SettleMs)).Restart();
 	}
 
 	private void Rebuild() {
