@@ -11,24 +11,34 @@ namespace Tempo.Render;
 
 public sealed class RenderDevice : IRenderDevice, IDisposable
 {
-	private readonly ID3D11Device _d3dDevice = null!;
-	private readonly ID3D11DeviceContext _d3dContext = null!;
+	private ID3D11Device _d3dDevice = null!;
+	private ID3D11DeviceContext _d3dContext = null!;
 	private static readonly D2D.BitmapProperties1 TargetProperties = new(new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96f, 96f, D2D.BitmapOptions.Target | D2D.BitmapOptions.CannotDraw);
 
-	private readonly D2D.ID2D1Factory1 _d2dFactory = null!;
-	private readonly D2D.ID2D1Device _d2dDevice = null!;
+	private readonly nint _hwnd;
+	private readonly D2D.ID2D1Factory1 _d2dFactory;
+	private D2D.ID2D1Device _d2dDevice = null!;
 	private D2D.ID2D1Bitmap1? _target;
 	private IDCompositionSurface _surface = null!;
 	private bool _drawn;
-	private readonly IDCompositionDevice _composition = null!;
-	private readonly IDCompositionTarget _compositionTarget = null!;
-	private readonly IDCompositionVisual _root = null!;
-	private readonly IDCompositionVisual _content = null!;
+	private IDCompositionDevice _composition = null!;
+	private IDCompositionTarget _compositionTarget = null!;
+	private IDCompositionVisual _root = null!;
+	private IDCompositionVisual _content = null!;
+	private bool _lost;
 	private bool _disposed;
 
 	public RenderDevice(nint hwnd, int width, int height, float dpi) {
+		_hwnd = hwnd;
 		Dpi = dpi;
+		Width = Math.Max(width, 1);
+		Height = Math.Max(height, 1);
+		_d2dFactory = D2D.D2D1.D2D1CreateFactory<D2D.ID2D1Factory1>(D2D.FactoryType.SingleThreaded);
+		DWriteFactory = DWrite.DWrite.DWriteCreateFactory<DWrite.IDWriteFactory>();
+		Open();
+	}
 
+	private void Open() {
 		DeviceCreationFlags flags = DeviceCreationFlags.BgraSupport;
 
 		FeatureLevel[] featureLevels =
@@ -50,22 +60,60 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 		using IDXGIDevice dxgiDevice = _d3dDevice.QueryInterface<IDXGIDevice>();
 		using IDXGIAdapter adapter = dxgiDevice.GetAdapter();
 		_composition = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgiDevice);
-		_composition.CreateTargetForHwnd(hwnd, true, out _compositionTarget).CheckError();
+		_composition.CreateTargetForHwnd(_hwnd, true, out _compositionTarget).CheckError();
 		_composition.CreateVisual(out _root).CheckError();
 		_composition.CreateVisual(out _content).CheckError();
 
-		CreateSurface(Math.Max(width, 1), Math.Max(height, 1));
+		CreateSurface();
 		_root.AddVisual(_content, false, null).CheckError();
 		_compositionTarget.SetRoot(_root).CheckError();
 		_composition.Commit().CheckError();
 
-		_d2dFactory = D2D.D2D1.D2D1CreateFactory<D2D.ID2D1Factory1>(D2D.FactoryType.SingleThreaded);
 		_d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
 		Context = _d2dDevice.CreateDeviceContext(D2D.DeviceContextOptions.None);
 
 		Context.Dpi = new Vortice.Mathematics.Size(96f, 96f);
+	}
 
-		DWriteFactory = DWrite.DWrite.DWriteCreateFactory<DWrite.IDWriteFactory>();
+	private void Close() {
+		Context?.Target = null;
+		_target?.Dispose();
+		_surface?.Dispose();
+		_content?.Dispose();
+		_root?.Dispose();
+		_compositionTarget?.Dispose();
+		_composition?.Dispose();
+		Context?.Dispose();
+		_d2dDevice?.Dispose();
+		_d3dContext?.Dispose();
+		_d3dDevice?.Dispose();
+
+		_target = null;
+		_surface = null!;
+		_content = null!;
+		_root = null!;
+		_compositionTarget = null!;
+		_composition = null!;
+		Context = null!;
+		_d2dDevice = null!;
+		_d3dContext = null!;
+		_d3dDevice = null!;
+	}
+
+	public bool Recover() {
+		Close();
+
+		try {
+			Open();
+			_lost = false;
+			LastFailure = null;
+			return true;
+		}
+		catch (SharpGen.Runtime.SharpGenException exception) {
+			LastFailure = exception.Message.ReplaceLineEndings(string.Empty);
+			Close();
+			return false;
+		}
 	}
 
 	public D2D.ID2D1DeviceContext Context { get; private set; } = null!;
@@ -94,12 +142,17 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 
 	public string? GetLastFailure() => LastFailure;
 
+	public bool IsLost() => _lost;
+
 	public void BeginDraw() {
 		_drawn = false;
-		LastFailure = null;
+
+		if (!_lost) LastFailure = null;
 	}
 
 	public bool BeginPass(int left, int top, int right, int bottom) {
+		if (_lost) return false;
+
 		left = Math.Max(left, 0);
 		top = Math.Max(top, 0);
 		right = Math.Min(right, Width);
@@ -126,6 +179,8 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 
 		if (result.Failure) LastFailure = $"0x{result.Code:X8} {result.Description}";
 
+		if (result == D2D.ResultCode.RecreateTarget) _lost = true;
+
 		Context.Transform = System.Numerics.Matrix3x2.Identity;
 		Context.Target = null;
 		_target?.Dispose();
@@ -137,10 +192,19 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 	private bool _commitPending;
 
 	public void EndDraw() {
-		if (!_drawn && !_commitPending) return;
+		if (_lost) return;
 
-		_commitPending = false;
-		_composition.Commit();
+		if (_drawn || _commitPending) {
+			_commitPending = false;
+			_composition.Commit();
+		}
+
+		SharpGen.Runtime.Result reason = _d3dDevice.DeviceRemovedReason;
+
+		if (reason.Success) return;
+
+		_lost = true;
+		LastFailure = $"0x{reason.Code:X8} {reason.Description}";
 	}
 
 	public void Clear(Theming.Color color) =>
@@ -153,38 +217,33 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 		if (width == Width && height == Height && Math.Abs(dpi - Dpi) < 0.01f) return;
 
 		Dpi = dpi;
-
-		CreateSurface(width, height);
-		_commitPending = true;
-	}
-
-	private void CreateSurface(int width, int height) {
-		_surface?.Dispose();
-		_composition.CreateSurface((uint)width, (uint)height, Format.B8G8R8A8_UNorm, Vortice.DXGI.AlphaMode.Premultiplied, out _surface).CheckError();
-		_content.SetContent(_surface).CheckError();
 		Width = width;
 		Height = height;
+
+		if (_lost) return;
+
+		try {
+			CreateSurface();
+			_commitPending = true;
+		}
+		catch (SharpGen.Runtime.SharpGenException exception) {
+			LastFailure = exception.Message.ReplaceLineEndings(string.Empty);
+			_lost = true;
+		}
+	}
+
+	private void CreateSurface() {
+		_surface?.Dispose();
+		_composition.CreateSurface((uint)Width, (uint)Height, Format.B8G8R8A8_UNorm, Vortice.DXGI.AlphaMode.Premultiplied, out _surface).CheckError();
+		_content.SetContent(_surface).CheckError();
 	}
 
 	public void Dispose() {
 		if (_disposed) return;
 
 		_disposed = true;
-
-		Context?.Target = null;
-
-		_target?.Dispose();
-		_surface?.Dispose();
-
-		_content?.Dispose();
-		_root?.Dispose();
-		_compositionTarget?.Dispose();
-		_composition?.Dispose();
-		Context?.Dispose();
-		DWriteFactory?.Dispose();
-		_d2dDevice?.Dispose();
-		_d2dFactory?.Dispose();
-		_d3dContext?.Dispose();
-		_d3dDevice?.Dispose();
+		Close();
+		DWriteFactory.Dispose();
+		_d2dFactory.Dispose();
 	}
 }

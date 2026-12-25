@@ -9,6 +9,7 @@ public interface IRenderDevice
 	float GetDpi();
 
 	string? GetLastFailure();
+	bool IsLost();
 
 	void BeginDraw();
 	bool BeginPass(int left, int top, int right, int bottom);

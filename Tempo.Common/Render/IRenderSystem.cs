@@ -5,6 +5,9 @@ public interface IRenderSystem
 	void Init(nint window, int width, int height, float dpi, string[] uiFamily, float uiSize, float scale);
 	void Shutdown();
 
+	bool Recover();
+	event Action? Restored;
+
 	IRenderDevice GetDevice();
 	IFontSet GetFonts();
 	IPainter GetPainter();

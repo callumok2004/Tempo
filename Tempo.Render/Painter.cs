@@ -10,9 +10,9 @@ namespace Tempo.Render;
 
 public sealed class Painter : IPainter, IDisposable
 {
-	private readonly D2D.ID2D1DeviceContext _context;
+	private D2D.ID2D1DeviceContext _context = null!;
 	private readonly D2D.ID2D1Factory1 _factory;
-	private readonly D2D.ID2D1SolidColorBrush _brush;
+	private D2D.ID2D1SolidColorBrush _brush = null!;
 	private D2D.ID2D1BitmapBrush1? _imageBrush;
 
 	private readonly DWrite.GlyphRun _textRun = new() { IsSideways = false, BidiLevel = 0 };
@@ -31,13 +31,20 @@ public sealed class Painter : IPainter, IDisposable
 	private readonly DWrite.IDWriteFactory _dwrite;
 
 	public Painter(RenderDevice device, FontSet fonts) {
-		_context = device.Context;
 		_factory = device.Factory;
 		_fonts = fonts;
 		_dwrite = device.DWriteFactory;
+		Attach(device);
+	}
 
+	public void Attach(RenderDevice device) {
+		_brush?.Dispose();
+		_imageBrush?.Dispose();
+		_imageBrush = null;
+
+		_context = device.Context;
 		_brush = _context.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 1f, 1f, 1f));
-
+		_brushColor = new Color(1f, 1f, 1f, 1f);
 		_context.TextAntialiasMode = D2D.TextAntialiasMode.Cleartype;
 	}
 

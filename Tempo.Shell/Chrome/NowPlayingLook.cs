@@ -32,6 +32,13 @@ public sealed class NowPlayingLook(Panel root)
 		_ = LoadAsync(coverUrl);
 	}
 
+	public void Reset() {
+		Replace(ref _cover, null);
+		Replace(ref _backdrop, null);
+
+		if (_coverUrl is { } url) _ = LoadAsync(url);
+	}
+
 	private async Task LoadAsync(string url) {
 		byte[]? data = await Images.GetBytesAsync(url);
 

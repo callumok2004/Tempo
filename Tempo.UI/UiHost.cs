@@ -16,6 +16,7 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 	private const uint ThinkIntervalMs = 16;
 	private const long MinWakeMs = 10;
 	private const long Unarmed = -2;
+	private const int RecoverDelayMs = 500;
 
 	private AppWindow? _window;
 
@@ -126,6 +127,7 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		DamageRegion frame = new();
 		bool frameRequested = false;
 		bool rendering = false;
+		bool recovering = false;
 		string? lastFailure = null;
 		long armed = UiSystem.NoWake;
 		long lastThink = Stopwatch.GetTimestamp();
@@ -176,6 +178,25 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 
 		ui.WakeChanged = SyncWake;
 
+		void ScheduleRecovery() {
+			if (recovering) return;
+
+			recovering = true;
+			_ = Task.Delay(RecoverDelayMs).ContinueWith(_ => Post(Recover), TaskScheduler.Default);
+		}
+
+		void Recover() {
+			recovering = false;
+
+			if (!renders.Recover()) {
+				ScheduleRecovery();
+				return;
+			}
+
+			Log.Write("Render device restored");
+			Damage(PixelRect.FromSize(device.GetWidth(), device.GetHeight()));
+		}
+
 		void RenderFrame(PixelRect windowsDamage) {
 			frameRequested = false;
 			PixelRect surface = PixelRect.FromSize(device.GetWidth(), device.GetHeight());
@@ -220,6 +241,8 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			if (device.GetLastFailure() is { } failure && failure != lastFailure) Log.Write($"Render device: {failure}");
 
 			lastFailure = device.GetLastFailure();
+
+			if (device.IsLost()) ScheduleRecovery();
 		}
 
 		void RenderNow() {

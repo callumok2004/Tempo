@@ -4,7 +4,7 @@ using Tempo.Theming;
 
 namespace Tempo.Shell.Controls;
 
-public sealed class HeaderImage(Panel owner)
+public sealed class HeaderImage
 {
 	private const float Blur = 16f;
 	private const float Brightness = 0.8f;
@@ -12,6 +12,7 @@ public sealed class HeaderImage(Panel owner)
 	private const float Opacity = 0.8f;
 	private const int SettleMs = 150;
 
+	private readonly Panel _owner;
 	private IImage? _backdrop;
 	private string? _url;
 	private int _width;
@@ -20,6 +21,18 @@ public sealed class HeaderImage(Panel owner)
 	private int _nextHeight;
 	private bool _pending;
 	private Debounce? _settled;
+
+	public HeaderImage(Panel owner) {
+		_owner = owner;
+		Renders.Restored += Reset;
+	}
+
+	private void Reset() {
+		if (_backdrop is not null) Renders.ReleaseImage(_backdrop);
+
+		_backdrop = null;
+		_url = null;
+	}
 
 	private void Settled() {
 		if (_url is null || (_nextWidth == _width && _nextHeight == _height)) return;
@@ -31,7 +44,7 @@ public sealed class HeaderImage(Panel owner)
 	private void Build(string url, int width, int height) {
 		_pending = false;
 
-		if (Images.Get(url, 640, owner) is not { } cover) return;
+		if (Images.Get(url, 640, _owner) is not { } cover) return;
 
 		_url = url;
 		(_width, _height) = (width, height);
@@ -42,7 +55,7 @@ public sealed class HeaderImage(Panel owner)
 		if (_backdrop is not null) Renders.ReleaseImage(_backdrop);
 
 		_backdrop = backdrop;
-		owner.Repaint();
+		_owner.Repaint();
 	}
 
 	public bool Draw(IPainter painter, string? url, float x, float y, float width, float height) {
@@ -52,7 +65,7 @@ public sealed class HeaderImage(Panel owner)
 		int h = Math.Max(1, (int)height);
 
 		if (url != _url) {
-			if (!_pending && Images.Get(url, 640, owner) is not null) {
+			if (!_pending && Images.Get(url, 640, _owner) is not null) {
 				_pending = true;
 				Host.Post(() => Build(url, w, h));
 			}

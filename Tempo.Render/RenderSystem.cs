@@ -16,6 +16,16 @@ public sealed class RenderSystem : IRenderSystem
 		_painter = new Painter(_device, _fonts);
 	}
 
+	public event Action? Restored;
+
+	public bool Recover() {
+		if (_device is null || _painter is null || !_device.Recover()) return false;
+
+		_painter.Attach(_device);
+		Restored?.Invoke();
+		return true;
+	}
+
 	public void Shutdown() {
 		foreach (VectorIcon? icon in _icons.Values) icon?.Dispose();
 
@@ -36,11 +46,11 @@ public sealed class RenderSystem : IRenderSystem
 
 	public IDecodedImage? DecodeImage(byte[] data, int maxSize) => Image.Decode(data, maxSize);
 
-	public IImage? CreateImage(IDecodedImage decoded) => _device is null ? null : Image.Create(_device, (DecodedImage)decoded);
+	public IImage? CreateImage(IDecodedImage decoded) => _device is null || _device.IsLost() ? null : Image.Create(_device, (DecodedImage)decoded);
 
 	public void ReleaseImage(IImage image) => (image as IDisposable)?.Dispose();
 
-	public IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation) => _device is null ? null : Backdrop.Create(_device, (Image)cover, width, height, blur, brightness, saturation);
+	public IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation) => _device is null || _device.IsLost() ? null : Backdrop.Create(_device, (Image)cover, width, height, blur, brightness, saturation);
 
 	public Color? ExtractSeedColor(byte[] data) => Backdrop.ExtractSeed(data);
 

@@ -174,6 +174,10 @@ public sealed class ShellRoot : Panel, IWindowChrome
 			else if (item.Kind != Tempo.Common.Spotify.LibraryKind.Folder) Navigate(new Route(RouteKind.Collection, item.Uri));
 		};
 		_look = new NowPlayingLook(this);
+		Renders.Restored += () => {
+			Images.Reset();
+			_look.Reset();
+		};
 		Theme.Changed += Repaint;
 		_top.Search.FocusGained = _dropdown.Open;
 		_main.Opened = OpenEntity;

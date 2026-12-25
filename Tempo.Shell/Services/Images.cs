@@ -186,6 +186,15 @@ public static class Images
 		});
 	}
 
+	public static void Reset() {
+		foreach (Entry entry in Cache.Values) {
+			if (entry.Image is { } image) Renders.ReleaseImage(image);
+
+			entry.Image = null;
+			entry.FailedAt = 0;
+		}
+	}
+
 	private static void Trim() {
 		long now = Environment.TickCount64;
 
