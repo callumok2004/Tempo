@@ -13,6 +13,7 @@ public sealed class Painter : IPainter, IDisposable
 	private readonly D2D.ID2D1DeviceContext _context;
 	private readonly D2D.ID2D1Factory1 _factory;
 	private readonly D2D.ID2D1SolidColorBrush _brush;
+	private D2D.ID2D1BitmapBrush1? _imageBrush;
 
 	private readonly DWrite.GlyphRun _textRun = new() { IsSideways = false, BidiLevel = 0 };
 	private readonly DWrite.GlyphRun _iconRun = new() { Indices = new ushort[1], Advances = new float[1], IsSideways = false, BidiLevel = 0 };
@@ -79,13 +80,7 @@ public sealed class Painter : IPainter, IDisposable
 			return;
 		}
 
-		D2D.ID2D1Bitmap? bitmap = image switch {
-			Image raster => raster.Bitmap,
-			AnimatedImage animated => animated.Bitmap,
-			_ => null,
-		};
-
-		if (bitmap is null) return;
+		if (BitmapOf(image) is not { } bitmap) return;
 
 		Vortice.Mathematics.Rect source = new(0f, 0f, image.GetWidth(), image.GetHeight());
 
@@ -94,9 +89,33 @@ public sealed class Painter : IPainter, IDisposable
 			return;
 		}
 
-		D2D.InterpolationMode mode = width < image.GetWidth() || height < image.GetHeight() ? D2D.InterpolationMode.HighQualityCubic : D2D.InterpolationMode.Linear;
-		_context.DrawBitmap(bitmap, new Vortice.Mathematics.Rect(x, y, width, height), 1f, mode, source, null);
+		_context.DrawBitmap(bitmap, new Vortice.Mathematics.Rect(x, y, width, height), 1f, ScalingFor(image, width, height), source, null);
 	}
+
+	void IPainter.DrawRoundedImage(IImage image, float x, float y, float width, float height, float radius, float imageX, float imageY, float imageWidth, float imageHeight) {
+		if (image is SvgImage svg) {
+			PushRoundedClip(x, y, width, height, radius);
+			svg.Draw(_context, imageX, imageY, imageWidth, imageHeight);
+			PopRoundedClip();
+			return;
+		}
+
+		if (BitmapOf(image) is not { } bitmap) return;
+
+		_imageBrush ??= _context.CreateBitmapBrush(bitmap, new D2D.BitmapBrushProperties1(D2D.ExtendMode.Clamp, D2D.ExtendMode.Clamp, D2D.InterpolationMode.Linear), null);
+		_imageBrush.Bitmap = bitmap;
+		_imageBrush.InterpolationMode1 = ScalingFor(image, imageWidth, imageHeight);
+		_imageBrush.Transform = Matrix3x2.CreateScale(imageWidth / image.GetWidth(), imageHeight / image.GetHeight()) * Matrix3x2.CreateTranslation(imageX, imageY);
+		_context.FillRoundedRectangle(new D2D.RoundedRectangle { Rect = new Vortice.Mathematics.Rect(x, y, width, height), RadiusX = radius, RadiusY = radius }, _imageBrush);
+	}
+
+	private static D2D.ID2D1Bitmap? BitmapOf(IImage image) => image switch {
+		Image raster => raster.Bitmap,
+		AnimatedImage animated => animated.Bitmap,
+		_ => null,
+	};
+
+	private static D2D.InterpolationMode ScalingFor(IImage image, float width, float height) => width < image.GetWidth() || height < image.GetHeight() ? D2D.InterpolationMode.HighQualityCubic : D2D.InterpolationMode.Linear;
 
 	void IPainter.DrawText(ITextFont font, ReadOnlySpan<char> text, float x, float baselineY, Color color) =>
 		DrawText((TextFont)font, text, x, baselineY, color);
@@ -518,6 +537,7 @@ public sealed class Painter : IPainter, IDisposable
 		_iconRun.FontFace = null;
 		_roundStroke?.Dispose();
 		_brush.Dispose();
+		_imageBrush?.Dispose();
 		_colorFactory?.Dispose();
 	}
 }

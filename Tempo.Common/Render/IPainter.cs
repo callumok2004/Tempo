@@ -59,6 +59,7 @@ public interface IPainter
 	void DrawVectorIcon(IVectorIcon icon, float centreX, float centreY, float size, Color? tint = null);
 	void DrawImage(IImage image, float centreX, float centreY, float size);
 	void DrawImage(IImage image, float x, float y, float width, float height, bool pixelated);
+	void DrawRoundedImage(IImage image, float x, float y, float width, float height, float radius, float imageX, float imageY, float imageWidth, float imageHeight);
 	void DrawPixels(PixelBuffer pixels, float x, float y);
 
 	void DrawPixels(PixelBuffer pixels, float x, float y, float width, float height, float opacity);

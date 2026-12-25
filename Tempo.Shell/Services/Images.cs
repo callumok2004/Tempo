@@ -79,13 +79,14 @@ public static class Images
 		float drawX = x + ((width - drawWidth) / 2f);
 		float drawY = y + ((height - drawHeight) * (height < width ? 0.3f : 0.5f));
 
-		if (radius > 0f) painter.PushRoundedClip(x, y, width, height, radius);
-		else painter.PushClip(x, y, width, height);
+		if (radius > 0f) {
+			painter.DrawRoundedImage(image, x, y, width, height, radius, drawX, drawY, drawWidth, drawHeight);
+			return;
+		}
 
+		painter.PushClip(x, y, width, height);
 		painter.DrawImage(image, drawX, drawY, drawWidth, drawHeight, false);
-
-		if (radius > 0f) painter.PopRoundedClip();
-		else painter.PopClip();
+		painter.PopClip();
 	}
 
 	private static int Bucket(int size) => size <= 64 ? 64 : size <= 160 ? 160 : size <= 320 ? 320 : size <= 640 ? 640 : size <= 960 ? 960 : size <= 1280 ? 1280 : 1600;
