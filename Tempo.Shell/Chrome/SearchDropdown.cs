@@ -210,7 +210,7 @@ public sealed class SearchDropdown : Panel
 
 		SearchHistory.Used(ShowingHistory ? null : _query, entity);
 
-		if (image) {
+		if (image && entity.Kind is not (EntityKind.Genre or EntityKind.Profile)) {
 			Playback.Toggle(entity);
 			Repaint();
 			return;

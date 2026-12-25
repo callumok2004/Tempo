@@ -94,6 +94,30 @@ public sealed class PageKit
 		return pill.Place(x, y, height);
 	}
 
+	public float Pills(Entity[] items, float y, float height, Action<Entity> open) {
+		float gap = CardGap * Scale;
+		float x = Left;
+
+		foreach (Entity entity in items) {
+			PillButton pill = _pills.Take();
+			pill.SetText(entity.Name);
+			pill.Action = () => open(entity);
+			pill.Primary = false;
+			pill.Outline = false;
+			float width = pill.Place(x, y, height);
+
+			if (x > Left && x + width > Left + Width) {
+				x = Left;
+				y += height + gap;
+				pill.Place(x, y, height);
+			}
+
+			x += width + gap;
+		}
+
+		return y + height;
+	}
+
 	public GlyphButton Glyph(string icon, Action action, float x, float y, float size, float iconSize = 28f) {
 		GlyphButton glyph = _glyphs.Take();
 		glyph.Icon = icon;

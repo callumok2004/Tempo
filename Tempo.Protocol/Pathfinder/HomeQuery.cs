@@ -11,7 +11,7 @@ public static class HomeQuery
 
 	private static string Zone => TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out string? iana) ? iana : "UTC";
 
-	private static string Excerpt(JsonDocument document) {
+	internal static string Excerpt(JsonDocument document) {
 		string text = document.RootElement.GetRawText();
 		return text[..Math.Min(text.Length, 300)];
 	}
@@ -112,7 +112,7 @@ public static class HomeQuery
 		}
 	}
 
-	private static bool TryPath(JsonElement element, out JsonElement result, params ReadOnlySpan<string> path) {
+	internal static bool TryPath(JsonElement element, out JsonElement result, params ReadOnlySpan<string> path) {
 		result = element;
 
 		foreach (string segment in path) {

@@ -124,7 +124,7 @@ public static class SearchQuery
 		return builder.ToString();
 	}
 
-	private static string? Image(JsonElement image) {
+	internal static string? Image(JsonElement image) {
 		if (!image.TryGetProperty("sources", out JsonElement sources) || sources.ValueKind != JsonValueKind.Array || sources.GetArrayLength() == 0) return null;
 
 		string? best = null;

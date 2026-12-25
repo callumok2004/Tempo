@@ -17,7 +17,7 @@ public sealed class MainView : ScrollPage
 
 	public MainView() => _kit = new PageKit(this, entity => Opened?.Invoke(entity)) { Zoom = 0.8f };
 
-	private static string Describe(Entity entity) => entity.Description is { Length: > 0 } description ? description : entity.Kind == EntityKind.Artist ? "Artist" : entity.Subtitle;
+	public static string Describe(Entity entity) => entity.Description is { Length: > 0 } description ? description : entity.Kind == EntityKind.Artist ? "Artist" : entity.Subtitle;
 
 	public Action<Entity>? Opened { get; set; }
 

@@ -17,6 +17,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 	private readonly NextSongCard _next = new();
 	private readonly SearchPage _search;
 	private readonly ShelfPage _shelf;
+	private readonly GenrePage _genre;
 	private readonly Stack<Route> _back = [];
 	private readonly Stack<Route> _forward = [];
 	private Route _route = new(RouteKind.Home, null);
@@ -33,6 +34,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Track,
 		Jam,
 		Shelf,
+		Genre,
 	}
 
 	private sealed record Route(RouteKind Kind, string? Argument, ShelfRequest? Shelf = null);
@@ -158,8 +160,10 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		AddChild(_search);
 		_shelf = new ShelfPage(OpenEntity) { Visible = false };
 		AddChild(_shelf);
+		_genre = new GenrePage(OpenEntity) { Visible = false };
+		AddChild(_genre);
 
-		foreach (ScrollPage page in (ReadOnlySpan<ScrollPage>)[_main, _artist, _profile, _trackView, _search, _shelf]) page.ShowAll = request => Navigate(new Route(RouteKind.Shelf, null, request));
+		foreach (ScrollPage page in (ReadOnlySpan<ScrollPage>)[_main, _artist, _profile, _trackView, _search, _shelf, _genre]) page.ShowAll = request => Navigate(new Route(RouteKind.Shelf, null, request));
 
 		AddChild(_right);
 		AddChild(_player);
@@ -200,6 +204,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 				break;
 			case Tempo.Common.Spotify.EntityKind.Query:
 				Navigate(new Route(RouteKind.Search, entity.Name));
+				break;
+			case Tempo.Common.Spotify.EntityKind.Genre:
+				Navigate(new Route(RouteKind.Genre, entity.Uri));
 				break;
 			default:
 				Playback.Toggle(entity);
@@ -251,6 +258,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_main.Visible = route.Kind == RouteKind.Home;
 		_search.Visible = route.Kind == RouteKind.Search;
 		_shelf.Visible = route.Kind == RouteKind.Shelf;
+		_genre.Visible = route.Kind == RouteKind.Genre;
 
 		switch (route.Kind) {
 			case RouteKind.Home:
@@ -282,6 +290,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 				break;
 			case RouteKind.Shelf:
 				_shelf.Open(route.Shelf!);
+				break;
+			case RouteKind.Genre:
+				_genre.Open(route.Argument!);
 				break;
 		}
 
@@ -317,6 +328,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_profile.Repaint();
 		_search.Repaint();
 		_shelf.Repaint();
+		_genre.Repaint();
 	}
 
 	public void SessionChanged() {
@@ -365,6 +377,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_trackView.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_search.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 		_shelf.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
+		_genre.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 
 		_right.SetBounds(Wide - gap - right, contentTop, showRight ? right : 0f, height);
 
