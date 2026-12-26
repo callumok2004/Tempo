@@ -14,6 +14,7 @@ public sealed class GenrePage : ScrollPage
 	private readonly HeaderImage _header;
 	private readonly Action<Entity> _open;
 	private readonly List<BrowseSection> _sections = [];
+	private readonly Dictionary<string, Action> _openers = [];
 
 	private BrowsePage? _page;
 	private int _next;
@@ -35,6 +36,7 @@ public sealed class GenrePage : ScrollPage
 		Uri = uri;
 		_page = null;
 		_sections.Clear();
+		_openers.Clear();
 		_next = 0;
 		_loadingMore = false;
 		_status = "Loading...";
@@ -98,9 +100,9 @@ public sealed class GenrePage : ScrollPage
 
 		foreach (BrowseSection section in _sections) {
 			y = section.Kind switch {
-				BrowseSectionKind.Links => _kit.Pills(section.Items, y, LinkHeight * scale, _open) + (24f * scale),
+				BrowseSectionKind.Links => _kit.Pills(section.Items, y, LinkHeight * scale) + (24f * scale),
 				BrowseSectionKind.Grid => Grid(painter, section, y, scale),
-				_ => _kit.Cards(painter, section.Title, section.Subtitle, section.Items, y, MainView.Describe, section.Total, section.MoreUri is { } uri ? () => new ShelfRequest(section.Title, cancellation => Catalog.GetBrowseSectionAsync(uri, cancellation), MainView.Describe) : null),
+				_ => _kit.Cards(painter, section.Title, section.Subtitle, section.Items, y, MainView.Describe, section.Total, section.MoreUri, static (uri, cancellation) => Catalog.GetBrowseSectionAsync(uri, cancellation)),
 			};
 		}
 
@@ -122,9 +124,16 @@ public sealed class GenrePage : ScrollPage
 			painter.Text(painter.GetUi(14f), subtitle, _kit.Left, bottom, 24f * scale, Theme.Foreground);
 		}
 
-		ITextFont title = PageKit.TitleFont(painter, page.Title, _kit.Width, [96f, 72f, 56f, 44f, 32f]);
+		ITextFont title = PageKit.TitleFont(painter, page.Title, _kit.Width, PageKit.BannerTitle);
 		painter.Text(title, page.Title, _kit.Left, bottom - title.GetLineHeight(), title.GetLineHeight(), Theme.Foreground);
 		return top + height + (24f * scale);
+	}
+
+	private Action Opener(BrowseSection section, string uri) {
+		if (_openers.TryGetValue(uri, out Action? cached)) return cached;
+
+		Entity genre = new(EntityKind.Genre, uri, section.Title, string.Empty, null, TimeSpan.Zero);
+		return _openers[uri] = () => _open(genre);
 	}
 
 	private float Grid(Canvas painter, BrowseSection section, float y, float scale) {
@@ -133,7 +142,7 @@ public sealed class GenrePage : ScrollPage
 		if (section.Title.Length > 0) y = _kit.Title(painter, section.Title, section.Subtitle, y);
 
 		if (section.MoreUri is { } uri && section.Total > section.Items.Length) {
-			_kit.Link("Show all", () => _open(new Entity(EntityKind.Genre, uri, section.Title, string.Empty, null, TimeSpan.Zero)), Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
+			_kit.Link("Show all", Opener(section, uri), Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
 			y = MathF.Max(y, titleTop + (36f * scale));
 		}
 

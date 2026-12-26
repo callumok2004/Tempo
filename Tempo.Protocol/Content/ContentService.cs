@@ -38,40 +38,26 @@ public sealed class ContentService : IContent, IDisposable
 
 	public async Task<ProfilePage> GetProfilePageAsync(string uri, CancellationToken cancellation) {
 		string id = uri[(uri.LastIndexOf(':') + 1)..];
-		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}?playlist_limit=10&artist_limit=10&episode_limit=10&market=from_token");
-		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
-		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
-		request.Headers.Accept.ParseAdd("application/json");
-		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-		string text = await response.Content.ReadAsStringAsync(cancellation);
-
-		if (!response.IsSuccessStatusCode || text.Length == 0 || text[0] != '{') {
-			Log.Write($"Profile {id}: HTTP {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}");
-			throw new InvalidDataException("Couldn't load this profile.");
-		}
-
-		using JsonDocument document = JsonDocument.Parse(text);
+		using JsonDocument document = await GetProfileAsync(id, cancellation);
 		JsonElement root = document.RootElement;
 		Task<Entity[]> following = PeopleAsync(id, "following", cancellation);
 		Task<Entity[]> followers = PeopleAsync(id, "followers", cancellation);
 		return new ProfilePage(uri, Str(root, "name"), Str(root, "image_url") is { Length: > 0 } image ? ImageUrl(image) : null, Int(root, "followers_count"), Int(root, "following_count"), Int(root, "total_public_playlists_count"), Items(root, "public_playlists", EntityKind.Playlist), Items(root, "recently_played_artists", EntityKind.Artist)) { Following = await following, Followers = await followers };
 	}
 
+	private async Task<JsonDocument> GetProfileAsync(string id, CancellationToken cancellation) {
+		try {
+			return await GetJsonAsync($"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}?playlist_limit=10&artist_limit=10&episode_limit=10&market=from_token", cancellation);
+		}
+		catch (Exception exception) when (exception is HttpRequestException or JsonException) {
+			Log.Write($"Profile {id}: {exception.Message}");
+			throw new InvalidDataException("Couldn't load this profile.");
+		}
+	}
+
 	private async Task<Entity[]> PeopleAsync(string id, string section, CancellationToken cancellation) {
 		try {
-			using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}/{section}?market=from_token");
-			request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
-			request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
-			request.Headers.Accept.ParseAdd("application/json");
-			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-			string text = await response.Content.ReadAsStringAsync(cancellation);
-
-			if (!response.IsSuccessStatusCode || text.Length == 0 || text[0] != '{') {
-				Log.Write($"Profile {section}: HTTP {(int)response.StatusCode}");
-				return [];
-			}
-
-			using JsonDocument document = JsonDocument.Parse(text);
+			using JsonDocument document = await GetJsonAsync($"{SpClient}/user-profile-view/v3/profile/{Uri.EscapeDataString(id)}/{section}?market=from_token", cancellation);
 
 			if (!document.RootElement.TryGetProperty("profiles", out JsonElement profiles) || profiles.ValueKind != JsonValueKind.Array) return [];
 
@@ -242,13 +228,7 @@ public sealed class ContentService : IContent, IDisposable
 
 	public async Task<string?> GetPlaylistAttributeAsync(string playlistUri, string key, CancellationToken cancellation) {
 		string id = playlistUri[(playlistUri.LastIndexOf(':') + 1)..];
-		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/playlist/v2/playlist/{Uri.EscapeDataString(id)}?decorate=attributes&from=0&length=0");
-		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
-		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
-		request.Headers.Accept.ParseAdd("application/json");
-		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-		response.EnsureSuccessStatusCode();
-		using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
+		using JsonDocument document = await GetJsonAsync($"{SpClient}/playlist/v2/playlist/{Uri.EscapeDataString(id)}?decorate=attributes&from=0&length=0", cancellation);
 
 		if (!document.RootElement.TryGetProperty("attributes", out JsonElement attributes) || !attributes.TryGetProperty("formatAttributes", out JsonElement format) || format.ValueKind != JsonValueKind.Array) return null;
 
@@ -261,13 +241,7 @@ public sealed class ContentService : IContent, IDisposable
 
 	public async Task<string[]> GetRootlistAsync(CancellationToken cancellation) {
 		string user = _session.GetUsername() ?? throw new InvalidOperationException("Not signed in.");
-		using HttpRequestMessage request = new(HttpMethod.Get, $"{SpClient}/playlist/v2/user/{Uri.EscapeDataString(user)}/rootlist?decorate=revision,length,attributes,timestamp,owner,capabilities");
-		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
-		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
-		request.Headers.Accept.ParseAdd("application/json");
-		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-		response.EnsureSuccessStatusCode();
-		using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellation), cancellationToken: cancellation);
+		using JsonDocument document = await GetJsonAsync($"{SpClient}/playlist/v2/user/{Uri.EscapeDataString(user)}/rootlist?decorate=revision,length,attributes,timestamp,owner,capabilities", cancellation);
 
 		if (!document.RootElement.TryGetProperty("contents", out JsonElement contents) || !contents.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array) return [];
 
@@ -430,9 +404,15 @@ public sealed class ContentService : IContent, IDisposable
 			request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
 		}
 
-		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-		response.EnsureSuccessStatusCode();
-		return await response.Content.ReadAsByteArrayAsync(cancellation);
+		return await _http.ReadBytesAsync(request, cancellation);
+	}
+
+	private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken cancellation) {
+		using HttpRequestMessage request = new(HttpMethod.Get, url);
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _session.GetAccessTokenAsync(cancellation));
+		request.Headers.Add("client-token", await _clientToken.GetAsync(cancellation));
+		request.Headers.Accept.ParseAdd("application/json");
+		return await _http.ReadJsonAsync(request, cancellation);
 	}
 
 	private static byte[] ExtensionData(ReadOnlySpan<byte> response) {

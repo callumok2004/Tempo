@@ -32,11 +32,7 @@ public sealed class ClientToken(HttpClient http)
 			message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
 			message.Headers.Accept.ParseAdd("application/x-protobuf");
 
-			using HttpResponseMessage response = await http.SendAsync(message, cancellation);
-			response.EnsureSuccessStatusCode();
-
-			byte[] payload = await response.Content.ReadAsByteArrayAsync(cancellation);
-			(string token, int refreshAfter) = Parse(payload);
+			(string token, int refreshAfter) = Parse(await http.ReadBytesAsync(message, cancellation));
 
 			_token = token;
 			_refreshAt = DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, refreshAfter));

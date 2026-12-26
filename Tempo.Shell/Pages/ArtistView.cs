@@ -165,12 +165,51 @@ public sealed class ArtistView : ScrollPage
 			painter.Text(painter.GetUi(14f), "Verified Artist", left + (32f * scale), bottom - (130f * scale), 24f * scale, Theme.Foreground);
 		}
 
-		ITextFont title = PageKit.TitleFont(painter, artist.Name, Wide - (_kit.Left * 2f), [96f, 72f, 56f, 44f, 32f]);
+		ITextFont title = PageKit.TitleFont(painter, artist.Name, Wide - (_kit.Left * 2f), PageKit.BannerTitle);
 		painter.Text(title, artist.Name, left, bottom - (36f * scale) - title.GetLineHeight(), title.GetLineHeight(), Theme.Foreground);
 
 		if (artist.MonthlyListeners > 0) painter.Text(painter.GetUi(15f), _listeners, left, bottom - (28f * scale), 24f * scale, Theme.Foreground);
 
 		return top + height;
+	}
+
+	private Action<int> Play => field ??= PlayTrack;
+
+	private Action<int> Select => field ??= index => {
+		_selected = index;
+		Refresh();
+	};
+
+	private Func<string> PlayIcon => field ??= () => IsPlayingHere() && Player.GetState() == PlaybackState.Playing ? "pause" : "play";
+
+	private Action Toggle => field ??= TogglePlay;
+
+	private Action Follow => field ??= ToggleFollow;
+
+	private Action Expand => field ??= () => {
+		_expanded = !_expanded;
+		Refresh();
+	};
+
+	private Action<int> ChooseFilter => field ??= index => {
+		_filter = index;
+		Refresh();
+	};
+
+	private (float X, float Y) _more;
+
+	private Action OpenMenu => field ??= () => {
+		if (Uri is { } uri) ContextMenus.Collection(this, _more.X, _more.Y, uri, true);
+	};
+
+	private (ArtistPage? Artist, string Label) _shelfFor = (null, string.Empty);
+	private string _shelfTitle = string.Empty;
+
+	private string ShelfTitle(ArtistPage artist, string label) {
+		if (ReferenceEquals(_shelfFor.Artist, artist) && _shelfFor.Label == label) return _shelfTitle;
+
+		_shelfFor = (artist, label);
+		return _shelfTitle = $"{artist.Name} • {label}";
 	}
 
 	private float PaintActions(float y, float scale) {
@@ -180,16 +219,15 @@ public sealed class ArtistView : ScrollPage
 		float centre = top + (size / 2f);
 		float glyph = 40f * scale;
 
-		_kit.PlayButton(() => IsPlayingHere() && Player.GetState() == PlaybackState.Playing ? "pause" : "play", TogglePlay, x, top, size);
+		_kit.PlayButton(PlayIcon, Toggle, x, top, size);
 		_kit.Glyph("shuffle", static () => Player.SetShuffle(!Player.GetShuffle()), x + size + (12f * scale), centre - (glyph / 2f), glyph).ActiveSource = static () => Player.GetShuffle();
 
 		float followX = x + size + (64f * scale);
 		float followHeight = 32f * scale;
-		float followWidth = _kit.Pill(_following ? "Following" : "Follow", ToggleFollow, followX, centre - (followHeight / 2f), followHeight, outline: true);
+		float followWidth = _kit.Pill(_following ? "Following" : "Follow", Follow, followX, centre - (followHeight / 2f), followHeight, outline: true);
 		float moreX = followX + followWidth + (12f * scale);
-		_kit.Glyph("more", () => {
-			if (Uri is { } uri) ContextMenus.Collection(this, moreX + (glyph / 2f), centre, uri, true);
-		}, moreX, centre - (glyph / 2f), glyph);
+		_more = (moreX + (glyph / 2f), centre);
+		_kit.Glyph("more", OpenMenu, moreX, centre - (glyph / 2f), glyph);
 
 		return y + (ActionsHeight * scale);
 	}
@@ -199,16 +237,10 @@ public sealed class ArtistView : ScrollPage
 
 		y = _kit.Title(painter, "Popular", null, y);
 
-		y = _kit.Tracks(_top, y, PlayTrack, _selected, index => {
-			_selected = index;
-			Refresh();
-		}, extraAt: 0.6f, count: _expanded ? 10 : CollapsedTracks);
+		y = _kit.Tracks(_top, y, Play, _selected, Select, extraAt: 0.6f, count: _expanded ? 10 : CollapsedTracks);
 
 		if (_top.Length > CollapsedTracks) {
-			_kit.Link(_expanded ? "Show less" : "See more", () => {
-				_expanded = !_expanded;
-				Refresh();
-			}, _kit.Left + (16f * scale), y + (8f * scale), 32f * scale);
+			_kit.Link(_expanded ? "Show less" : "See more", Expand, _kit.Left + (16f * scale), y + (8f * scale), 32f * scale);
 			y += 48f * scale;
 		}
 
@@ -232,20 +264,14 @@ public sealed class ArtistView : ScrollPage
 				_filter = i;
 			}
 
-			int index = i;
-			x += _kit.Pill(filters[i].Label, () => {
-				_filter = index;
-				Refresh();
-			}, x, y, height, primary: _filter == i) + (8f * scale);
+			x += _kit.Choice(filters[i].Label, i, ChooseFilter, x, y, height, _filter == i) + (8f * scale);
 		}
 
 		if (shown.Length == 0) return titleTop;
 
 		int perRow = _kit.PerRow(_kit.Width);
 
-		string title = $"{artist.Name} • {filters[_filter].Label}";
-
-		if (shown.Length > perRow) _kit.Link("Show all", () => ShowAll?.Invoke(ShelfRequest.Of(title, shown)), Wide - _kit.Left, titleTop, 36f * scale, alignRight: true);
+		if (shown.Length > perRow) _kit.ShowAll(ShelfTitle(artist, filters[_filter].Label), shown, Wide - _kit.Left, titleTop, 36f * scale);
 
 		return _kit.Grid(shown, y + height + (16f * scale), perRow) + (24f * scale);
 	}

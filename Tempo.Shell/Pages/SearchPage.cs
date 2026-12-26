@@ -90,10 +90,17 @@ public sealed class SearchPage : ScrollPage
 		Refresh();
 	}
 
-	private void SelectSong(int index) {
+	private Action<int> Play => field ??= PlaySong;
+
+	private Action<int> Select => field ??= index => {
 		_selected = index;
 		Refresh();
-	}
+	};
+
+	private Action<int> ChooseChip => field ??= index => {
+		_chip = index;
+		ScrollToTop();
+	};
 
 	protected override float Arrange(float top) {
 		Canvas painter = Canvas;
@@ -123,11 +130,7 @@ public sealed class SearchPage : ScrollPage
 		for (int i = 0; i < Chips.Length; i++) {
 			if (i > 0 && Chips[i].Items(results).Length == 0) continue;
 
-			int chip = i;
-			x += _kit.Pill(Chips[i].Name, () => {
-				_chip = chip;
-				ScrollToTop();
-			}, x, y, height, primary: i == _chip) + (8f * scale);
+			x += _kit.Choice(Chips[i].Name, i, ChooseChip, x, y, height, i == _chip) + (8f * scale);
 		}
 
 		return y + height + (24f * scale);
@@ -148,7 +151,7 @@ public sealed class SearchPage : ScrollPage
 
 		if (_songs.Length > 0) {
 			Section(painter, "Songs", songsX, y);
-			_kit.Tracks(_songs, y + (PageKit.SectionTitle * scale), PlaySong, _selected, SelectSong, left: songsX, width: songsWidth, count: 4, numbers: false);
+			_kit.Tracks(_songs, y + (PageKit.SectionTitle * scale), Play, _selected, Select, left: songsX, width: songsWidth, count: 4, numbers: false);
 		}
 
 		y += (PageKit.SectionTitle + 236f) * scale;
@@ -159,7 +162,7 @@ public sealed class SearchPage : ScrollPage
 	}
 
 	private float PaintSingle(Canvas painter, Entity[] items, float y) {
-		if (items.Length > 0 && items[0].Kind == EntityKind.Track) return _kit.Tracks(_songs, y, PlaySong, _selected, SelectSong, numbers: false);
+		if (items.Length > 0 && items[0].Kind == EntityKind.Track) return _kit.Tracks(_songs, y, Play, _selected, Select, numbers: false);
 
 		return _kit.Grid(items, y, items.Length);
 	}

@@ -23,6 +23,9 @@ public sealed class TrackView : ScrollPage
 
 	private TrackPage? _track;
 	private string[] _details = [];
+	private Entity[] _artistEntities = [];
+	private string _popularTitle = string.Empty;
+	private string _releasesTitle = string.Empty;
 	private ArtistPage? _artist;
 	private TrackItem[] _popular = [];
 	private Lyrics? _lyrics;
@@ -62,6 +65,7 @@ public sealed class TrackView : ScrollPage
 					if (load.IsCancellationRequested) return;
 
 					_track = track;
+					_artistEntities = [.. track.Track.ArtistUris.Select((artistUri, index) => new Entity(EntityKind.Artist, artistUri, index < track.Track.ArtistNames.Length ? track.Track.ArtistNames[index] : string.Empty, "Artist", index == 0 ? track.ArtistImageUrl : null, TimeSpan.Zero))];
 					_details = [track.AlbumName ?? string.Empty, track.Year, MainView.Format(track.Track.Duration), track.PlayCount > 0 ? track.PlayCount.ToString("N0", CultureInfo.InvariantCulture) : string.Empty];
 					_status = null;
 					Refresh();
@@ -91,6 +95,8 @@ public sealed class TrackView : ScrollPage
 					_saved = isSaved;
 					_artist = artistPage;
 					_popular = popular;
+					_popularTitle = $"Popular Tracks by {artistPage?.Name}";
+					_releasesTitle = $"Popular Releases by {artistPage?.Name}";
 					_lyrics = lyricLines;
 					Refresh();
 				});
@@ -161,19 +167,16 @@ public sealed class TrackView : ScrollPage
 		}
 
 		float y = PaintHeader(painter, track, top, scale);
-		y = PaintActions(track, y, scale);
+		y = PaintActions(y, scale);
 		y = PaintLyricsAndArtist(painter, track, y, scale);
 
 		if (_artist is { } artist) {
 			if (_popular.Length > 0) {
-				y = _kit.Title(painter, $"Popular Tracks by {artist.Name}", null, y);
-				y = _kit.Tracks(_popular, y, PlayPopular, _selected, index => {
-					_selected = index;
-					Refresh();
-				}, extraAt: 0.6f) + (24f * scale);
+				y = _kit.Title(painter, _popularTitle, null, y);
+				y = _kit.Tracks(_popular, y, Play, _selected, Select, extraAt: 0.6f) + (24f * scale);
 			}
 
-			y = _kit.Cards(painter, $"Popular Releases by {artist.Name}", null, artist.Releases, y, entity => entity.Subtitle);
+			y = _kit.Cards(painter, _releasesTitle, null, artist.Releases, y, static entity => entity.Subtitle);
 		}
 
 		_kit.End();
@@ -181,18 +184,22 @@ public sealed class TrackView : ScrollPage
 		return y + (48f * scale);
 	}
 
+	private (string? Image, float Top, float Width, float Height, float Full) _banner;
+
+	private Action<IPainter, float, float> DrawBanner => field ??= (target, ox, oy) => {
+		(string? image, float top, float width, float height, float full) = _banner;
+
+		if (_header.Draw(target, image, ox, oy + top, width, full)) return;
+
+		target.FillRectangle(ox, oy + top, width, full, Theme.Accent.WithAlpha(0.12f));
+		target.FillRectangle(ox, oy + top, width, height, Theme.Accent.WithAlpha(0.14f));
+	};
+
 	private float PaintHeader(Canvas painter, TrackPage track, float top, float scale) {
 		float height = BannerHeight * scale;
 
-		string? image = track.CoverUrl;
-		float wide = Wide;
-		float full = height + (ActionsHeight * scale);
-		painter.Custom((target, ox, oy) => {
-			if (_header.Draw(target, image, ox, oy + top, wide, full)) return;
-
-			target.FillRectangle(ox, oy + top, wide, full, Theme.Accent.WithAlpha(0.12f));
-			target.FillRectangle(ox, oy + top, wide, height, Theme.Accent.WithAlpha(0.14f));
-		});
+		_banner = (track.CoverUrl, top, Wide, height, height + (ActionsHeight * scale));
+		painter.Custom(DrawBanner);
 
 		float cover = CoverSize * scale;
 		float coverX = _kit.Left;
@@ -203,7 +210,7 @@ public sealed class TrackView : ScrollPage
 		float textWidth = Wide - _kit.Left - textX;
 		painter.Text(painter.GetUi(13f), "Song", textX, coverY + (cover * 0.18f), 20f * scale, Theme.Foreground);
 
-		ITextFont title = PageKit.TitleFont(painter, track.Track.Name, textWidth, [96f, 72f, 56f, 44f, 32f]);
+		ITextFont title = PageKit.TitleFont(painter, track.Track.Name, textWidth, PageKit.BannerTitle);
 		painter.PushClip(textX, top, textWidth, height);
 		painter.Text(title, track.Track.Name, textX, coverY + (cover * 0.18f) + (22f * scale), title.GetLineHeight(), Theme.Foreground);
 		painter.PopClip();
@@ -261,28 +268,53 @@ public sealed class TrackView : ScrollPage
 
 		if (!Navigator.CanOpen(uri)) return Separator(Canvas, font, text, ref x, y, height, right);
 
-		string target = uri!;
-		x += _kit.Link(text, () => Navigator.Open?.Invoke(target), x, y, height, strong: strong, bright: true);
+		x += _kit.EntityLink(text, uri!, x, y, height, strong);
 		return true;
 	}
 
-	private float PaintActions(TrackPage track, float y, float scale) {
+	private Action<int> Play => field ??= PlayPopular;
+
+	private Action<int> Select => field ??= index => {
+		_selected = index;
+		Refresh();
+	};
+
+	private Func<string> PlayIcon => field ??= () => _track is { } track && Playback.IsPlaying(track.Track.Uri) ? "pause" : "play";
+
+	private Action Toggle => field ??= () => {
+		if (_track is { } track) Playback.Toggle(track.Track);
+	};
+
+	private Action Save => field ??= ToggleSave;
+
+	private Action ExpandLyrics => field ??= () => {
+		_lyricsExpanded = !_lyricsExpanded;
+		Refresh();
+	};
+
+	private (float X, float Y) _more;
+
+	private Action OpenMenu => field ??= () => {
+		if (_track is { } track) ContextMenus.Entity(this, _more.X, _more.Y, track.Track);
+	};
+
+	private float PaintActions(float y, float scale) {
 		float size = PlaySize * scale;
 		float x = _kit.Left;
 		float top = y + (((ActionsHeight * scale) - size) / 2f);
 		float centre = top + (size / 2f);
 		float glyph = 40f * scale;
-		Entity entity = track.Track;
 
-		_kit.PlayButton(() => Playback.IsPlaying(entity.Uri) ? "pause" : "play", () => Playback.Toggle(entity), x, top, size);
+		_kit.PlayButton(PlayIcon, Toggle, x, top, size);
 
 		float saveX = x + size + (16f * scale);
-		GlyphButton save = _kit.Glyph(_saved ? "saved" : "add-circle", ToggleSave, saveX, centre - (glyph / 2f), glyph, 30f);
+		GlyphButton save = _kit.Glyph(_saved ? "saved" : "add-circle", Save, saveX, centre - (glyph / 2f), glyph, 30f);
 		save.Active = _saved;
 		save.Tip = _saved ? "Remove from Liked Songs" : "Save to Liked Songs";
 
 		float moreX = saveX + glyph + (8f * scale);
-		_kit.Glyph("more", () => ContextMenus.Entity(this, moreX + (glyph / 2f), centre, entity), moreX, centre - (glyph / 2f), glyph);
+		_more = (moreX + (glyph / 2f), centre);
+		_kit.Glyph("more", OpenMenu, moreX, centre - (glyph / 2f), glyph);
 
 		return y + (ActionsHeight * scale);
 	}
@@ -307,10 +339,7 @@ public sealed class TrackView : ScrollPage
 			lyricsY += (count * 22f * scale) + (8f * scale);
 
 			if (lyrics.Lines.Length > LyricPreview) {
-				_kit.Link(_lyricsExpanded ? "Show less" : "...Show more", () => {
-					_lyricsExpanded = !_lyricsExpanded;
-					Refresh();
-				}, left, lyricsY, 24f * scale);
+				_kit.Link(_lyricsExpanded ? "Show less" : "...Show more", ExpandLyrics, left, lyricsY, 24f * scale);
 				lyricsY += 32f * scale;
 			}
 		}
@@ -323,9 +352,8 @@ public sealed class TrackView : ScrollPage
 			float rowHeight = 88f * scale;
 
 			for (int i = 0; i < track.Track.ArtistUris.Length; i++) {
-				string name = i < track.Track.ArtistNames.Length ? track.Track.ArtistNames[i] : string.Empty;
 				ArtistTile tile = _artists.Take();
-				tile.Artist = new Entity(EntityKind.Artist, track.Track.ArtistUris[i], name, "Artist", i == 0 ? track.ArtistImageUrl : null, TimeSpan.Zero);
+				tile.Artist = _artistEntities[i];
 				tile.SetBounds(cardX, artistY, cardWidth, rowHeight);
 				artistY += rowHeight + (8f * scale);
 			}

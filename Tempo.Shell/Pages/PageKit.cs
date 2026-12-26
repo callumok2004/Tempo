@@ -17,7 +17,11 @@ public sealed class PageKit
 	private readonly ControlPool<EntityCard> _cards;
 	private readonly ControlPool<TrackRow> _rows;
 	private readonly ControlPool<LinkButton> _links;
+	private readonly ControlPool<ShelfLink> _shelfLinks;
+	private readonly ControlPool<EntityLink> _entityLinks;
 	private readonly ControlPool<PillButton> _pills;
+	private readonly ControlPool<EntityPill> _entityPills;
+	private readonly ControlPool<ChoicePill> _choices;
 	private readonly ControlPool<GlyphButton> _glyphs;
 	private readonly ControlPool<ShortcutTile> _tiles;
 
@@ -27,7 +31,11 @@ public sealed class PageKit
 		_tiles = new ControlPool<ShortcutTile>(owner, () => new ShortcutTile { Open = open });
 		_rows = new ControlPool<TrackRow>(owner, static () => new TrackRow());
 		_links = new ControlPool<LinkButton>(owner, static () => new LinkButton { FontSize = 13f });
+		_shelfLinks = new ControlPool<ShelfLink>(owner, () => new ShelfLink(owner) { FontSize = 13f });
+		_entityLinks = new ControlPool<EntityLink>(owner, static () => new EntityLink { FontSize = 13f });
 		_pills = new ControlPool<PillButton>(owner, static () => new PillButton());
+		_entityPills = new ControlPool<EntityPill>(owner, () => new EntityPill(open));
+		_choices = new ControlPool<ChoicePill>(owner, static () => new ChoicePill());
 		_glyphs = new ControlPool<GlyphButton>(owner, static () => new GlyphButton("play", 24f));
 	}
 
@@ -39,7 +47,11 @@ public sealed class PageKit
 		_cards.Begin();
 		_rows.Begin();
 		_links.Begin();
+		_shelfLinks.Begin();
+		_entityLinks.Begin();
 		_pills.Begin();
+		_entityPills.Begin();
+		_choices.Begin();
 		_glyphs.Begin();
 		_tiles.Begin();
 	}
@@ -48,7 +60,11 @@ public sealed class PageKit
 		_cards.End();
 		_rows.End();
 		_links.End();
+		_shelfLinks.End();
+		_entityLinks.End();
 		_pills.End();
+		_entityPills.End();
+		_choices.End();
 		_glyphs.End();
 		_tiles.End();
 	}
@@ -76,8 +92,30 @@ public sealed class PageKit
 
 	public float Link(string label, Action action, float x, float y, float height, bool alignRight = false, bool strong = true, bool bright = false) {
 		LinkButton link = _links.Take();
-		link.SetText(label);
 		link.Action = action;
+		return Place(link, label, x, y, height, alignRight, strong, bright);
+	}
+
+	public float EntityLink(string label, string uri, float x, float y, float height, bool strong = true) {
+		EntityLink link = _entityLinks.Take();
+		link.Uri = uri;
+		return Place(link, label, x, y, height, false, strong, true);
+	}
+
+	public void ShowAll(string title, Entity[] items, float right, float y, float height, Func<Entity, string>? describe = null, string? uri = null, Func<string, CancellationToken, Task<Entity[]>>? load = null) {
+		ShelfLink link = _shelfLinks.Take();
+		link.Bind(title, items, describe, uri, load);
+		Place(link, "Show all", right, y, height, true, true, false);
+	}
+
+	public float ShelfLink(string label, string title, Entity[] items, float x, float y, float height, Func<Entity, string>? describe = null) {
+		ShelfLink link = _shelfLinks.Take();
+		link.Bind(title, items, describe, null, null);
+		return Place(link, label, x, y, height, false, false, true);
+	}
+
+	private static float Place(LinkButton link, string label, float x, float y, float height, bool alignRight, bool strong, bool bright) {
+		link.SetText(label);
 		link.Font = strong ? FontRole.UiStrong : FontRole.Ui;
 		link.Foreground = bright ? Theme.Foreground : Theme.DescriptionForeground;
 		float width = link.Measure();
@@ -94,16 +132,23 @@ public sealed class PageKit
 		return pill.Place(x, y, height);
 	}
 
-	public float Pills(Entity[] items, float y, float height, Action<Entity> open) {
+	public float Choice(string label, int index, Action<int> chosen, float x, float y, float height, bool primary) {
+		ChoicePill pill = _choices.Take();
+		pill.SetText(label);
+		pill.Index = index;
+		pill.Chosen = chosen;
+		pill.Primary = primary;
+		return pill.Place(x, y, height);
+	}
+
+	public float Pills(Entity[] items, float y, float height) {
 		float gap = CardGap * Scale;
 		float x = Left;
 
 		foreach (Entity entity in items) {
-			PillButton pill = _pills.Take();
+			EntityPill pill = _entityPills.Take();
 			pill.SetText(entity.Name);
-			pill.Action = () => open(entity);
-			pill.Primary = false;
-			pill.Outline = false;
+			pill.Entity = entity;
 			float width = pill.Place(x, y, height);
 
 			if (x > Left && x + width > Left + Width) {
@@ -141,7 +186,7 @@ public sealed class PageKit
 		return glyph;
 	}
 
-	public float Cards(Canvas painter, string title, string? subtitle, Entity[] items, float y, Func<Entity, string>? describe = null, int total = 0, Func<ShelfRequest>? showAll = null, float? left = null, float? width = null) {
+	public float Cards(Canvas painter, string title, string? subtitle, Entity[] items, float y, Func<Entity, string>? describe = null, int total = 0, string? uri = null, Func<string, CancellationToken, Task<Entity[]>>? load = null, float? left = null, float? width = null) {
 		if (items.Length == 0) return y;
 
 		float scale = Scale;
@@ -152,7 +197,7 @@ public sealed class PageKit
 
 		y = Title(painter, title, subtitle, y, left: x);
 
-		if (Math.Max(total, items.Length) > perRow) Link("Show all", () => _owner.ShowAll?.Invoke(showAll?.Invoke() ?? ShelfRequest.Of(title, items, describe)), x + area, titleTop, 36f * scale * Zoom, alignRight: true);
+		if (Math.Max(total, items.Length) > perRow) ShowAll(title, items, x + area, titleTop, 36f * scale * Zoom, describe, uri, load);
 
 		return Grid(items, y, perRow, describe, x, area) + (24f * scale);
 	}
@@ -175,7 +220,7 @@ public sealed class PageKit
 		return y + (rows * (height + gap)) + (24f * scale);
 	}
 
-	public float Labelled(Canvas painter, Entity[] items, string[] labels, float y, Func<Entity, string>? describe = null, Func<ShelfRequest>? showAll = null) {
+	public float Labelled(Canvas painter, string title, Entity[] items, string[] labels, float y, Func<Entity, string>? describe = null) {
 		if (items.Length == 0) return y;
 
 		float scale = Scale * Zoom;
@@ -185,8 +230,8 @@ public sealed class PageKit
 		float cardWidth = (Width - (gap * (perRow - 1))) / perRow;
 		int count = Math.Min(perRow, items.Length);
 
-		if (items.Length > perRow && showAll is not null) {
-			Link("Show all", () => _owner.ShowAll?.Invoke(showAll()), _owner.Wide - Left, y, label, alignRight: true);
+		if (items.Length > perRow) {
+			ShowAll(title, items, _owner.Wide - Left, y, label, describe);
 			y += label;
 		}
 
@@ -273,6 +318,10 @@ public sealed class PageKit
 
 		return y + ((end - first) * row);
 	}
+
+	public static readonly float[] BannerTitle = [96f, 72f, 56f, 44f, 32f];
+	public static readonly float[] CoverTitle = [72f, 56f, 44f, 32f, 24f];
+	public static readonly float[] PageTitle = [32f, 24f];
 
 	public static ITextFont TitleFont(Canvas painter, string title, float width, ReadOnlySpan<float> sizes) {
 		foreach (float size in sizes) {

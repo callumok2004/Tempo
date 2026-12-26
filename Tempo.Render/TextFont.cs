@@ -21,6 +21,7 @@ public sealed class TextFont : ITextFont, IDisposable
 	private readonly Dictionary<int, (int Face, ushort Glyph, float Advance)> _supplementary = [];
 	private readonly List<(DWrite.IDWriteFontFace Face, float Scale, bool Color)> _fallbacks = [];
 	private readonly Dictionary<string, int> _fallbackIndex = [];
+	private readonly Dictionary<(int Face, ushort Glyph), ColorLayer[]> _colorLayers = [];
 	private readonly DWrite.IDWriteFontFallback? _systemFallback;
 	private readonly FallbackSource _source = new();
 	private readonly DWrite.FontWeight _weight;
@@ -168,6 +169,13 @@ public sealed class TextFont : ITextFont, IDisposable
 
 	internal DWrite.IDWriteFontFace FaceAt(int face) => face == 0 ? _fontFace : _fallbacks[face - 1].Face;
 
+	internal ColorLayer[] ColorLayers(DWrite.IDWriteFactory2 factory, int face, ushort glyph) {
+		if (_colorLayers.TryGetValue((face, glyph), out ColorLayer[]? cached)) return cached;
+
+		DWrite.GlyphRun run = new() { FontFace = FaceAt(face), FontEmSize = SizeInPixels, Indices = [glyph], Advances = [0f] };
+		return _colorLayers[(face, glyph)] = ColorLayer.Translate(factory, run);
+	}
+
 	internal bool IsColorFace(int face) => face > 0 && _fallbacks[face - 1].Color;
 
 	internal (int Face, ushort Glyph, float Advance) GetGlyph(int codePoint) {
@@ -269,6 +277,9 @@ public sealed class TextFont : ITextFont, IDisposable
 		if (_disposed) return;
 
 		_disposed = true;
+
+		foreach (ColorLayer[] layers in _colorLayers.Values)
+			foreach (ColorLayer layer in layers) layer.Dispose();
 
 		foreach ((DWrite.IDWriteFontFace Face, float Scale, bool Color) fallback in _fallbacks) fallback.Face.Dispose();
 

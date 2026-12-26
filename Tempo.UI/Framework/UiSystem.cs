@@ -124,8 +124,10 @@ public sealed class UiSystem : IUiSystem
 	}
 
 	public void LayoutPerformed(Panel panel) {
-		if (!VisualizeLayout) return;
+		if (VisualizeLayout) Flash(panel);
+	}
 
+	private void Flash(Panel panel) {
 		long expires = Stopwatch.GetTimestamp() + (long)(FlashSeconds * Stopwatch.Frequency);
 		int index = _flashes.FindIndex(entry => ReferenceEquals(entry.Panel, panel));
 

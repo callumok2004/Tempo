@@ -919,17 +919,19 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private static string? Cover(JsonElement decorations) {
 		if (decorations.ValueKind != JsonValueKind.Object || !decorations.TryGetProperty("visual_identity", out JsonElement visual) || !visual.TryGetProperty("cover", out JsonElement covers)) return null;
 
-		string? fallback = null;
+		JsonElement? chosen = null;
 
 		foreach (JsonElement cover in covers.EnumerateArray()) {
-			string? url = cover.TryGetProperty("url", out JsonElement value) ? value.GetString() : null;
+			bool large = cover.TryGetProperty("size", out JsonElement size) && size.ValueEquals("large"u8);
 
-			if (cover.TryGetProperty("size", out JsonElement size) && size.GetString() == "large") return url;
+			if (!cover.TryGetProperty("url", out JsonElement url) || url.ValueKind != JsonValueKind.String) continue;
 
-			fallback ??= url;
+			if (large) return url.GetString();
+
+			chosen ??= url;
 		}
 
-		return fallback;
+		return chosen?.GetString();
 	}
 
 	public void PlayContext(string contextUri, string trackUri, IReadOnlyList<string> trackUris) {

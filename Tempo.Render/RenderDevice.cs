@@ -161,7 +161,7 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 		if (right <= left || bottom <= top) return false;
 
 		try {
-			using IDXGISurface surface = _surface.BeginDraw<IDXGISurface>(new Vortice.RawRect(left, top, right, bottom), out Vortice.Mathematics.Int2 offset);
+			using IDXGISurface surface = BeginSurface(new Vortice.RawRect(left, top, right, bottom), out Vortice.Mathematics.Int2 offset);
 			_target = Context.CreateBitmapFromDxgiSurface(surface, TargetProperties);
 			Context.Target = _target;
 			Context.BeginDraw();
@@ -172,6 +172,20 @@ public sealed class RenderDevice : IRenderDevice, IDisposable
 			LastFailure = exception.Message.ReplaceLineEndings(string.Empty);
 			return false;
 		}
+	}
+
+	private const int BeginDrawSlot = 3;
+	private static readonly Guid SurfaceId = typeof(IDXGISurface).GUID;
+
+	private unsafe IDXGISurface BeginSurface(Vortice.RawRect area, out Vortice.Mathematics.Int2 offset) {
+		Guid id = SurfaceId;
+		Vortice.Mathematics.Int2 origin = default;
+		nint surface = 0;
+		void** methods = *(void***)_surface.NativePointer;
+		SharpGen.Runtime.Result result = ((delegate* unmanaged<nint, Vortice.RawRect*, Guid*, nint*, Vortice.Mathematics.Int2*, int>)methods[BeginDrawSlot])(_surface.NativePointer, &area, &id, &surface, &origin);
+		result.CheckError();
+		offset = origin;
+		return new IDXGISurface(surface);
 	}
 
 	public void EndPass() {

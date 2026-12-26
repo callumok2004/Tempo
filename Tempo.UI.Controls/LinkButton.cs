@@ -4,7 +4,7 @@ using Tempo.Theming;
 
 namespace Tempo.UI.Controls;
 
-public sealed class LinkButton : Button
+public class LinkButton : Button
 {
 	public LinkButton() {
 		Font = FontRole.UiStrong;

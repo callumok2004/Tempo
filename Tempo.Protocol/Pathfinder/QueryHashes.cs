@@ -92,7 +92,7 @@ public sealed partial class QueryHashes(HttpClient http)
 
 	private static Dictionary<string, string> LoadCache() {
 		try {
-			if (File.Exists(CachePath) && JsonSerializer.Deserialize(File.ReadAllText(CachePath), PathfinderJson.Default.DictionaryStringString) is { } cached) return cached;
+			if (File.Exists(CachePath) && JsonSerializer.Deserialize(File.ReadAllBytes(CachePath), PathfinderJson.Default.DictionaryStringString) is { } cached) return cached;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
 		}

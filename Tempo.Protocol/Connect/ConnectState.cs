@@ -235,7 +235,8 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 	private async Task<string> ResolveDealerAsync(CancellationToken cancellation) {
 		try {
-			using JsonDocument document = JsonDocument.Parse(await _http.GetStringAsync(DealerResolve, cancellation));
+			using HttpRequestMessage request = new(HttpMethod.Get, DealerResolve);
+			using JsonDocument document = await _http.ReadJsonAsync(request, cancellation);
 
 			foreach (JsonElement dealer in document.RootElement.GetProperty("dealer").EnumerateArray()) {
 				if (dealer.GetString() is { Length: > 0 } address) return address;
@@ -247,17 +248,19 @@ public sealed partial class ConnectState : IConnect, IDisposable
 		return FallbackDealer;
 	}
 
+	private const int MessageBuffer = 16 * 1024;
+	private const int ReceiveChunk = 4 * 1024;
+
 	private async Task ReceiveAsync(ClientWebSocket socket) {
-		byte[] chunk = new byte[16384];
-		ArrayBufferWriter<byte> message = new(16384);
+		ArrayBufferWriter<byte> message = new(MessageBuffer);
 
 		try {
 			while (socket.State == WebSocketState.Open) {
-				ValueWebSocketReceiveResult result = await socket.ReceiveAsync(chunk.AsMemory(), _lifetime.Token);
+				ValueWebSocketReceiveResult result = await socket.ReceiveAsync(message.GetMemory(ReceiveChunk), _lifetime.Token);
 
 				if (result.MessageType == WebSocketMessageType.Close) break;
 
-				message.Write(chunk.AsSpan(0, result.Count));
+				message.Advance(result.Count);
 
 				if (!result.EndOfMessage) continue;
 
@@ -321,16 +324,14 @@ public sealed partial class ConnectState : IConnect, IDisposable
 		byte[] body = "{\"member_type\":\"CONNECT_STATE\",\"device\":{\"device_info\":{\"capabilities\":{\"can_be_player\":false,\"hidden\":true,\"needs_full_player_state\":true}}}}"u8.ToArray();
 		using HttpRequestMessage request = await CreateAsync(HttpMethod.Put, $"{Endpoint}/v1/devices/{ObserverId}", body, cancellation);
 		request.Headers.Add("X-Spotify-Connection-Id", _connectionId);
-		using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
-		string text = await response.Content.ReadAsStringAsync(cancellation);
 
-		if (!response.IsSuccessStatusCode) {
-			Log.Write($"Connect: register {(int)response.StatusCode} {text[..Math.Min(text.Length, 300)]}");
-			return;
+		try {
+			using JsonDocument document = await _http.ReadJsonAsync(request, cancellation);
+			ReadCluster(document.RootElement);
 		}
-
-		using JsonDocument document = JsonDocument.Parse(text);
-		ReadCluster(document.RootElement);
+		catch (HttpRequestException exception) when (exception.StatusCode is not null) {
+			Log.Write($"Connect: register {exception.Message}");
+		}
 	}
 
 	private void ReadCluster(JsonElement cluster) {

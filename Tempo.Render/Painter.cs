@@ -230,7 +230,6 @@ public sealed class Painter : IPainter, IDisposable
 		int face = -1;
 		int count = 0;
 		float runWidth = 0f;
-		bool colored = false;
 
 		for (int i = 0; i < text.Length; i++) {
 			char character = text[i];
@@ -263,55 +262,52 @@ public sealed class Painter : IPainter, IDisposable
 		if (count > 0) Flush();
 
 		void Flush() {
-			if (!colored) {
-				SetColor(color);
-				colored = true;
-			}
+			SetColor(color);
 
-			_textRun.FontFace = font.FaceAt(face);
-			_textRun.FontEmSize = font.SizeInPixels;
-			_textRun.Indices = ExactIndices(count);
-			_textRun.Advances = ExactAdvances(count);
-
-			if (font.IsColorFace(face) && DrawColorRun(x, baselineY, color)) {
-				colored = false;
+			if (font.IsColorFace(face) && ColorFactory is { } factory) {
+				DrawColorRun(factory, font, face, count, x, baselineY, color);
 				return;
 			}
 
-			_context.DrawGlyphRun(new Vector2(x, baselineY), _textRun, _brush, Vortice.DCommon.MeasuringMode.Natural);
+			DrawRun(font, face, 0, count, x, baselineY);
 		}
+	}
+
+	private void DrawRun(TextFont font, int face, int first, int count, float x, float baselineY) {
+		_textRun.FontFace = font.FaceAt(face);
+		_textRun.FontEmSize = font.SizeInPixels;
+		_textRun.Indices = ExactIndices(first, count);
+		_textRun.Advances = ExactAdvances(first, count);
+		_context.DrawGlyphRun(new Vector2(x, baselineY), _textRun, _brush, Vortice.DCommon.MeasuringMode.Natural);
 	}
 
 	private DWrite.IDWriteFactory2? _colorFactory;
 	private bool _colorFactoryResolved;
 
-	private bool DrawColorRun(float x, float baselineY, Color color) {
-		if (!_colorFactoryResolved) {
+	private DWrite.IDWriteFactory2? ColorFactory {
+		get {
+			if (_colorFactoryResolved) return _colorFactory;
+
 			_colorFactoryResolved = true;
-			_colorFactory = _dwrite.QueryInterfaceOrNull<DWrite.IDWriteFactory2>();
+			return _colorFactory = _dwrite.QueryInterfaceOrNull<DWrite.IDWriteFactory2>();
 		}
+	}
 
-		if (_colorFactory is null) return false;
+	private void DrawColorRun(DWrite.IDWriteFactory2 factory, TextFont font, int face, int count, float x, float baselineY, Color color) {
+		for (int i = 0; i < count; i++) {
+			ColorLayer[] layers = font.ColorLayers(factory, face, _glyphIndices[i]);
 
-		DWrite.IDWriteColorGlyphRunEnumerator? layers = null;
-
-		try {
-			if (_colorFactory.TranslateColorGlyphRun(new Vector2(x, baselineY), _textRun, out layers).Failure || layers is null) return false;
-
-			while (layers.MoveNext()) {
-				DWrite.ColorGlyphRun layer = layers.CurrentRun;
-				Vortice.Mathematics.Color4 run = layer.RunColor;
-				SetColor(layer.PaletteIndex == 0xFFFF ? color : new Color(run.R, run.G, run.B, run.A * color.A));
-				_context.DrawGlyphRun(new Vector2(layer.BaselineOriginX, layer.BaselineOriginY), layer.GlyphRun, _brush, Vortice.DCommon.MeasuringMode.Natural);
+			foreach (ref readonly ColorLayer layer in layers.AsSpan()) {
+				SetColor(layer.Over(color));
+				_context.DrawGlyphRun(new Vector2(x, baselineY) + layer.Offset, layer.Run, _brush, Vortice.DCommon.MeasuringMode.Natural);
 			}
 
-			return true;
-		}
-		catch (SharpGen.Runtime.SharpGenException) {
-			return false;
-		}
-		finally {
-			layers?.Dispose();
+			if (layers.Length == 0) {
+				SetColor(color);
+				DrawRun(font, face, i, 1, x, baselineY);
+			}
+
+			x += _glyphAdvances[i];
 		}
 	}
 
@@ -523,15 +519,15 @@ public sealed class Painter : IPainter, IDisposable
 		_layerDepth--;
 	}
 
-	private ushort[] ExactIndices(int count) {
+	private ushort[] ExactIndices(int first, int count) {
 		ushort[] cached = count < _indexCache.Length ? _indexCache[count] ??= new ushort[count] : new ushort[count];
-		_glyphIndices.AsSpan(0, count).CopyTo(cached);
+		_glyphIndices.AsSpan(first, count).CopyTo(cached);
 		return cached;
 	}
 
-	private float[] ExactAdvances(int count) {
+	private float[] ExactAdvances(int first, int count) {
 		float[] cached = count < _advanceCache.Length ? _advanceCache[count] ??= new float[count] : new float[count];
-		_glyphAdvances.AsSpan(0, count).CopyTo(cached);
+		_glyphAdvances.AsSpan(first, count).CopyTo(cached);
 		return cached;
 	}
 

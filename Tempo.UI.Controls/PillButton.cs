@@ -4,7 +4,7 @@ using Tempo.Theming;
 
 namespace Tempo.UI.Controls;
 
-public sealed class PillButton : Button
+public class PillButton : Button
 {
 	public PillButton() {
 		Alignment = TextAlignment.Center;

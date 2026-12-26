@@ -85,6 +85,7 @@ public sealed class LibraryPanel : CardPanel
 		AddChild(_sort);
 		AddChild(_sortIcon);
 		AddChild(_list);
+		BindChips();
 		Connect.OnLibraryChanged(() => Host.Post(() => Load(true)));
 		ContextMenus.LibraryChanged = () => Load(true);
 	}
@@ -133,6 +134,7 @@ public sealed class LibraryPanel : CardPanel
 							_page = page with { Items = all };
 							_sortId = page.SortOrder;
 							_stale = false;
+							BindChips();
 							_list.Reset(true);
 							_list.Add(all, true);
 							InvalidateLayout();
@@ -148,6 +150,7 @@ public sealed class LibraryPanel : CardPanel
 							_page = page;
 							_sortId = page.SortOrder;
 							_stale = false;
+							BindChips();
 							_list.Reset(keepScroll);
 							InvalidateLayout();
 						}
@@ -184,6 +187,7 @@ public sealed class LibraryPanel : CardPanel
 
 	private void ApplyFilters() {
 		_stale = true;
+		BindChips();
 		Apply();
 	}
 
@@ -215,6 +219,44 @@ public sealed class LibraryPanel : CardPanel
 		Draw.Text(painter, painter.GetUi(16f, strong: true), "Your Library", ScreenX + (Padding * Scale), ScreenY, TopHeight * Scale, Theme.Foreground);
 	}
 
+	private void BindChips() {
+		_chips.Begin();
+		_clear.Visible = _selected.Count > 0;
+
+		for (int i = 0; i < _selected.Count; i++) BindSelected(i);
+
+		if (_page is not null && !_stale) {
+			foreach (LibraryOption filter in _page.Filters)
+				if (!IsSelected(filter)) BindFilter(filter);
+		}
+
+		_chips.End();
+	}
+
+	private bool IsSelected(LibraryOption filter) {
+		foreach (LibraryOption option in _selected)
+			if (option.Id == filter.Id) return true;
+
+		return false;
+	}
+
+	private void BindSelected(int index) => Bind(_selected[index].Name, true, () => {
+		_selected.RemoveRange(index, _selected.Count - index);
+		ApplyFilters();
+	});
+
+	private void BindFilter(LibraryOption filter) => Bind(filter.Name, false, () => {
+		_selected.Add(filter);
+		ApplyFilters();
+	});
+
+	private void Bind(string name, bool selected, Action action) {
+		PillButton chip = _chips.Take();
+		chip.SetText(name);
+		chip.Primary = selected;
+		chip.Action = action;
+	}
+
 	private void PlaceChips(float scale) {
 		float height = 32f * scale;
 		float stripWidth = MathF.Max(0f, Wide - (Padding * 2f * scale));
@@ -223,35 +265,13 @@ public sealed class LibraryPanel : CardPanel
 		float x = -_strip.Offset;
 		float y = 0f;
 
-		_chips.Begin();
-		_clear.Visible = _selected.Count > 0;
-
 		if (_clear.Visible) {
 			_clear.SetBounds(x, y, height, height);
 			x += height + (8f * scale);
 		}
 
-		for (int i = 0; i < _selected.Count; i++) {
-			int index = i;
-			x += Chip(_selected[i].Name, true, () => {
-				_selected.RemoveRange(index, _selected.Count - index);
-				ApplyFilters();
-			}, x, y, height) + (8f * scale);
-		}
+		for (int i = 0; i < _chips.Count; i++) x += _chips[i].Place(x, y, height) + (8f * scale);
 
-		if (_page is not null && !_stale) {
-			foreach (LibraryOption filter in _page.Filters) {
-				if (_selected.Exists(option => option.Id == filter.Id)) continue;
-
-				LibraryOption chosen = filter;
-				x += Chip(filter.Name, false, () => {
-					_selected.Add(chosen);
-					ApplyFilters();
-				}, x, y, height) + (8f * scale);
-			}
-		}
-
-		_chips.End();
 		_strip.Content = x + _strip.Offset - (8f * scale);
 
 		float limit = MathF.Max(0f, _strip.Content - stripWidth);
@@ -262,12 +282,11 @@ public sealed class LibraryPanel : CardPanel
 		PlaceChips(scale);
 	}
 
-	private float Chip(string name, bool selected, Action action, float x, float y, float height) {
-		PillButton chip = _chips.Take();
-		chip.SetText(name);
-		chip.Primary = selected;
-		chip.Action = action;
-		return chip.Place(x, y, height);
+	private string SortName(LibraryPage page) {
+		foreach (LibraryOption option in page.SortOrders)
+			if (option.Id == _sortId) return option.Name;
+
+		return "Recents";
 	}
 
 	private void PlaceTools(float scale) {
@@ -282,7 +301,7 @@ public sealed class LibraryPanel : CardPanel
 		float icon = 28f * scale;
 		float iconX = Wide - ((Padding - 4f) * scale) - icon;
 		_sortIcon.SetBounds(iconX, y + ((height - icon) / 2f), icon, icon);
-		_sort.SetText(Array.Find(_page.SortOrders, option => option.Id == _sortId)?.Name ?? "Recents");
+		_sort.SetText(SortName(_page));
 		float width = _sort.Measure();
 		_sort.SetBounds(iconX - width - (4f * scale), y, width, height);
 	}

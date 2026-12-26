@@ -100,6 +100,15 @@ public sealed class ProfileView : ScrollPage
 		Refresh();
 	}
 
+	private Action<int> Play => field ??= PlayTrack;
+
+	private Action<int> Select => field ??= index => {
+		_selected = index;
+		Refresh();
+	};
+
+	private static string Subtitle(Entity entity) => entity.Subtitle;
+
 	protected override float Arrange(float top) {
 		Canvas painter = Canvas;
 		float scale = Scale;
@@ -112,19 +121,16 @@ public sealed class ProfileView : ScrollPage
 		}
 
 		float y = PaintHeader(painter, profile, top, scale);
-		y = _kit.Cards(painter, "Top artists this month", "Only visible to you", _topArtists, y, entity => entity.Subtitle);
+		y = _kit.Cards(painter, "Top artists this month", "Only visible to you", _topArtists, y, Subtitle);
 
 		if (_topTracks.Length > 0) {
 			y = _kit.Title(painter, "Top tracks this month", "Only visible to you", y);
-			y = _kit.Tracks(_topTracks, y, PlayTrack, _selected, index => {
-				_selected = index;
-				Refresh();
-			}, albumAt: 0.55f) + (24f * scale);
+			y = _kit.Tracks(_topTracks, y, Play, _selected, Select, albumAt: 0.55f) + (24f * scale);
 		}
 
-		y = _kit.Cards(painter, "Public Playlists", null, profile.Playlists, y, entity => entity.Subtitle);
-		y = _kit.Cards(painter, "Following", null, profile.Following, y, entity => entity.Subtitle);
-		y = _kit.Cards(painter, "Followers", null, profile.Followers, y, entity => entity.Subtitle);
+		y = _kit.Cards(painter, "Public Playlists", null, profile.Playlists, y, Subtitle);
+		y = _kit.Cards(painter, "Following", null, profile.Following, y, Subtitle);
+		y = _kit.Cards(painter, "Followers", null, profile.Followers, y, Subtitle);
 
 		_kit.End();
 		return y + (48f * scale);
@@ -151,7 +157,7 @@ public sealed class ProfileView : ScrollPage
 		float textWidth = Wide - _kit.Left - textX;
 		painter.Text(painter.GetUi(13f), "Profile", textX, avatarY + (avatar * 0.22f), 20f * scale, Theme.Foreground);
 
-		ITextFont title = PageKit.TitleFont(painter, profile.Name, textWidth, [96f, 72f, 56f, 44f, 32f]);
+		ITextFont title = PageKit.TitleFont(painter, profile.Name, textWidth, PageKit.BannerTitle);
 		painter.Text(title, profile.Name, textX, avatarY + (avatar * 0.22f) + (22f * scale), title.GetLineHeight(), Theme.Foreground);
 
 		ITextFont meta = painter.GetUi(13f);
@@ -164,9 +170,9 @@ public sealed class ProfileView : ScrollPage
 			x = Dot(painter, meta, x + meta.Measure(_playlistCount), metaY, line);
 		}
 
-		x += _kit.Link(_followerCount, () => ShowAll?.Invoke(ShelfRequest.Of("Followers", profile.Followers, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
+		x += _kit.ShelfLink(_followerCount, "Followers", profile.Followers, x, metaY, line, Subtitle);
 		x = Dot(painter, meta, x, metaY, line);
-		_kit.Link(_followingCount, () => ShowAll?.Invoke(ShelfRequest.Of("Following", profile.Following, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
+		_kit.ShelfLink(_followingCount, "Following", profile.Following, x, metaY, line, Subtitle);
 
 		return top + height + (72f * scale);
 	}

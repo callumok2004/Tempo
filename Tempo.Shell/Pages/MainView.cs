@@ -98,7 +98,7 @@ public sealed class MainView : ScrollPage
 
 			y = section.Kind switch {
 				HomeSectionKind.Shortcuts => _kit.Shortcuts(section.Items, y),
-				HomeSectionKind.Baseline => _kit.Labelled(painter, section.Items, section.Labels, y, Describe, () => ShelfRequest.Of("Made for you", section.Items, Describe)),
+				HomeSectionKind.Baseline => _kit.Labelled(painter, "Made for you", section.Items, section.Labels, y, Describe),
 				_ => Shelf(painter, section, y),
 			};
 		}
@@ -107,7 +107,7 @@ public sealed class MainView : ScrollPage
 		return y + (48f * scale);
 	}
 
-	private float Shelf(Canvas painter, HomeSection section, float y, float? left = null, float? width = null) => _kit.Cards(painter, section.Title, null, section.Items, y, Describe, section.Total, section.Uri is { } uri ? () => new ShelfRequest(section.Title, cancellation => Catalog.GetHomeSectionAsync(uri, cancellation), Describe) : null, left, width);
+	private float Shelf(Canvas painter, HomeSection section, float y, float? left = null, float? width = null) => _kit.Cards(painter, section.Title, null, section.Items, y, Describe, section.Total, section.Uri, static (uri, cancellation) => Catalog.GetHomeSectionAsync(uri, cancellation), left, width);
 
 	private float Spotlight(Canvas painter, HomeSection section, HomeSection? beside, float y) {
 		float scale = Scale;

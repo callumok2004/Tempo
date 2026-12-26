@@ -11,17 +11,12 @@ public static class HomeQuery
 
 	private static string Zone => TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out string? iana) ? iana : "UTC";
 
-	internal static string Excerpt(JsonDocument document) {
-		string text = document.RootElement.GetRawText();
-		return text[..Math.Min(text.Length, 300)];
-	}
-
 	public static async Task<HomeSection[]> FetchAsync(PathfinderClient client, CancellationToken cancellation) {
 		string variables = $"{{\"homeEndUserIntegration\":\"INTEGRATION_DESKTOP\",\"timeZone\":{JsonSerializer.Serialize(Zone, PathfinderJson.Default.String)},\"sp_t\":\"\",\"facet\":\"\",\"sectionItemsLimit\":10,\"includeEpisodeContentRatingsV2\":false,\"includeHomeChapterVideoCards\":false}}";
-		using JsonDocument document = await client.QueryAsync("home", variables, cancellation);
+		HomeReply? reply = await client.QueryAsync("home", variables, PathfinderJson.Default.Home, cancellation);
 
-		if (!TryPath(document.RootElement, out JsonElement sections, "data", "home", "sectionContainer", "sections", "items")) {
-			Log.Write($"Home: unexpected response {Excerpt(document)}");
+		if (reply?.Home?.SectionContainer?.Sections?.Items is not { } sections) {
+			Log.Write("Home: the response had no sections");
 			return [];
 		}
 
@@ -30,8 +25,8 @@ public static class HomeQuery
 		List<Entity>? baseline = null;
 		List<string>? labels = null;
 
-		foreach (JsonElement section in sections.EnumerateArray()) {
-			string type = TryPath(section, out JsonElement typename, "data", "__typename") ? typename.GetString() ?? string.Empty : string.Empty;
+		foreach (Section? section in sections) {
+			string type = section?.Data?.Typename ?? string.Empty;
 			HomeSectionKind? kind = type switch {
 				"HomeShortsSectionData" => HomeSectionKind.Shortcuts,
 				"HomeFeedBaselineSectionData" => HomeSectionKind.Baseline,
@@ -45,12 +40,12 @@ public static class HomeQuery
 				labels = null;
 			}
 
-			if (kind is null || !TryPath(section, out JsonElement items, "sectionItems", "items")) {
+			if (kind is null || section?.SectionItems is not { Items: not null } items) {
 				skipped.Add(type);
 				continue;
 			}
 
-			string title = TryPath(section, out JsonElement text, "data", "title", "transformedLabel") || TryPath(section, out text, "data", "title", "text") ? text.GetString() ?? string.Empty : string.Empty;
+			string title = section.Data?.Title?.TransformedLabel ?? section.Data?.Title?.Text ?? string.Empty;
 			List<Entity> entities = [];
 			Collect(items, entities);
 
@@ -74,9 +69,7 @@ public static class HomeQuery
 
 			if (kind == HomeSectionKind.Shelf && title.Length == 0) continue;
 
-			int total = TryPath(section, out JsonElement count, "sectionItems", "totalCount") && count.ValueKind == JsonValueKind.Number ? count.GetInt32() : entities.Count;
-			string? uri = TryPath(section, out JsonElement sectionUri, "uri") ? sectionUri.GetString() : null;
-			result.Add(new HomeSection(title, [.. entities.DistinctBy(static entity => entity.Uri)], kind.Value, uri, total));
+			result.Add(new HomeSection(title, [.. entities.DistinctBy(static entity => entity.Uri)], kind.Value, section.Uri, items.TotalCount ?? entities.Count));
 		}
 
 		Log.Write($"Home: {string.Join(" | ", result.Select(static section => $"{section.Kind} {section.Title} ({section.Items.Length}/{section.Total})"))} || skipped: {string.Join(", ", skipped)}");
@@ -89,36 +82,25 @@ public static class HomeQuery
 
 		while (true) {
 			string variables = $"{{\"uri\":{JsonSerializer.Serialize(sectionUri, PathfinderJson.Default.String)},\"homeEndUserIntegration\":\"INTEGRATION_DESKTOP\",\"timeZone\":{JsonSerializer.Serialize(Zone, PathfinderJson.Default.String)},\"sp_t\":\"\",\"sectionItemsOffset\":{offset},\"sectionItemsLimit\":{PageSize},\"includeEpisodeContentRatingsV2\":false,\"includeHomeChapterVideoCards\":false}}";
-			using JsonDocument document = await client.QueryAsync("homeSection", variables, cancellation);
+			HomeReply? reply = await client.QueryAsync("homeSection", variables, PathfinderJson.Default.Home, cancellation);
 
-			if (!TryPath(document.RootElement, out JsonElement sections, "data", "homeSections", "sections") || sections.ValueKind != JsonValueKind.Array || sections.GetArrayLength() == 0 || !TryPath(sections[0], out JsonElement items, "sectionItems", "items")) {
-				Log.Write($"Home: unexpected section response {Excerpt(document)}");
+			if (reply?.HomeSections?.Sections is not [{ SectionItems: { Items: { } page } items }, ..]) {
+				Log.Write($"Home: no items in {sectionUri}");
 				break;
 			}
 
 			Collect(items, entities);
-			offset += items.GetArrayLength();
-			int total = TryPath(sections[0], out JsonElement count, "sectionItems", "totalCount") && count.ValueKind == JsonValueKind.Number ? count.GetInt32() : 0;
+			offset += page.Length;
 
-			if (items.GetArrayLength() == 0 || offset >= total) break;
+			if (page.Length == 0 || offset >= (items.TotalCount ?? 0)) break;
 		}
 
 		return [.. entities.DistinctBy(static entity => entity.Uri)];
 	}
 
-	private static void Collect(JsonElement items, List<Entity> entities) {
-		foreach (JsonElement item in items.EnumerateArray()) {
-			if (TryPath(item, out JsonElement data, "content", "data") && SearchQuery.Parse(data) is { Kind: not (EntityKind.Podcast or EntityKind.Episode) } entity) entities.Add(entity);
+	private static void Collect(Listing<Entry> items, List<Entity> entities) {
+		foreach (Entry? item in items.Items ?? []) {
+			if (SearchQuery.Parse(item?.Content?.Data) is { Kind: not (EntityKind.Podcast or EntityKind.Episode) } entity) entities.Add(entity);
 		}
-	}
-
-	internal static bool TryPath(JsonElement element, out JsonElement result, params ReadOnlySpan<string> path) {
-		result = element;
-
-		foreach (string segment in path) {
-			if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty(segment, out result) || result.ValueKind == JsonValueKind.Null) return false;
-		}
-
-		return true;
 	}
 }

@@ -61,7 +61,7 @@ public sealed class ShelfPage : ScrollPage
 		_kit.Begin();
 
 		if (_request is { } request) {
-			painter.Text(PageKit.TitleFont(painter, request.Title, _kit.Width, [32f, 24f]), request.Title, _kit.Left, y, 44f * scale, Theme.Foreground);
+			painter.Text(PageKit.TitleFont(painter, request.Title, _kit.Width, PageKit.PageTitle), request.Title, _kit.Left, y, 44f * scale, Theme.Foreground);
 			y += 64f * scale;
 
 			if (_status is not null) painter.Text(painter.GetUi(14f), _status, _kit.Left, y, 24f * scale, Theme.DescriptionForeground);

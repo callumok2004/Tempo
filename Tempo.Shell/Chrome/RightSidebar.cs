@@ -32,7 +32,7 @@ public sealed class RightSidebar : ScrollPage
 	private readonly ControlPool<LinkButton> _tabs;
 	private readonly GlyphButton _close;
 	private readonly ControlPool<LinkButton> _headers;
-	private readonly ControlPool<LinkButton> _from;
+	private readonly ControlPool<EntityLink> _from;
 	private readonly List<(string Uid, float Top, float Bottom)> _slots = [];
 	private int _drop = -1;
 	private bool _dropAfter;
@@ -49,17 +49,25 @@ public sealed class RightSidebar : ScrollPage
 	private QueueItem[] _next = [];
 	private TrackItem[] _queuedRows = [];
 	private TrackItem[] _nextRows = [];
+	private readonly RowSet _recentSet;
+	private readonly RowSet _currentSet;
+	private readonly RowSet _queuedSet;
+	private readonly RowSet _nextSet;
 
 	public RightSidebar() {
 		_mode = Enum.TryParse(Layout.GetText("right.mode"), out Mode mode) ? mode : Mode.NowPlaying;
 		_dragMoved = (_, screenY) => DragMoved(screenY);
 		_dropped = Drop;
+		_recentSet = new RowSet(this);
+		_currentSet = new RowSet(this);
+		_queuedSet = new RowSet(this);
+		_nextSet = new RowSet(this);
 		_showQueue = () => SetMode(Mode.Queue);
 		_showRecent = () => SetMode(Mode.Recent);
 		_kit = new PageKit(this, static entity => Navigator.Open?.Invoke(entity.Uri));
 		_tabs = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 16f, Underline = false });
 		_headers = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 14f, Underline = false });
-		_from = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 16f });
+		_from = new ControlPool<EntityLink>(this, static () => new EntityLink { FontSize = 16f });
 		_close = new GlyphButton("dismiss", 16f, () => SetMode(Mode.NowPlaying)) { Tip = "Close" };
 		AddChild(_close);
 	}
@@ -293,7 +301,7 @@ public sealed class RightSidebar : ScrollPage
 				_recent = Array.ConvertAll(previous, static track => Item(track));
 			}
 
-			return Rows(_recent, y, left, width2, 0);
+			return _recentSet.Place(_recent, y, left, width2, 0);
 		}
 
 		if (Player.IsDj() && Player.GetContextDescription() is { } station) {
@@ -303,7 +311,7 @@ public sealed class RightSidebar : ScrollPage
 
 		if (Player.GetTrack() is { } current) {
 			painter.Text(painter.GetUi(16f, strong: true), "Now playing", left, y, 32f * scale, Theme.Foreground);
-			y = Rows(Current(current), y + (36f * scale), left, width2, -1) + (16f * scale);
+			y = _currentSet.Place(Current(current), y + (36f * scale), left, width2, -1) + (16f * scale);
 		}
 
 		QueueItem[] all = Player.GetQueue();
@@ -328,7 +336,8 @@ public sealed class RightSidebar : ScrollPage
 			clear.Action = static () => ConfirmDialog.Show("Clear queue?", "You can't undo this.", "Clear", static () => Player.ClearQueue());
 			float clearWidth = clear.Measure();
 			clear.Place(left + width2 - clearWidth, y, 32f * scale);
-			y = Rows(_queuedRows, y + (36f * scale), left, width2, 0, queued) + (16f * scale);
+			AddSlots(queued, y + (36f * scale));
+			y = _queuedSet.Place(_queuedRows, y + (36f * scale), left, width2, 0, queued) + (16f * scale);
 		}
 
 		if (next.Length > 0) {
@@ -338,15 +347,16 @@ public sealed class RightSidebar : ScrollPage
 			if (description is not null && context is not null && !Player.IsAutoplaying() && next[0].Source != QueueSource.Autoplay) {
 				const string prefix = "Next from: ";
 				painter.Text(heading, prefix, left, y, 32f * scale, Theme.Foreground);
-				LinkButton from = _from.Take();
+				EntityLink from = _from.Take();
 				from.SetText(description);
 				from.Foreground = Theme.Foreground;
-				from.Action = () => Navigator.Open?.Invoke(context);
+				from.Uri = context;
 				from.Place(left + heading.Measure(prefix), y, 32f * scale);
 			}
 			else painter.Text(heading, "Next up", left, y, 32f * scale, Theme.Foreground);
 
-			y = Rows(_nextRows, y + (36f * scale), left, width2, queued.Length, next);
+			AddSlots(next, y + (36f * scale));
+			y = _nextSet.Place(_nextRows, y + (36f * scale), left, width2, queued.Length, next);
 		}
 
 		return y;
@@ -375,29 +385,55 @@ public sealed class RightSidebar : ScrollPage
 		return null;
 	}
 
-	private float Rows(TrackItem[] items, float y, float left, float width, int offset, QueueItem[]? queue = null) {
-		JamMember[] members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
+	private sealed class RowSet
+	{
+		private readonly RightSidebar _owner;
+		private readonly Action<int> _play;
+		private readonly Action<int> _select;
+		private readonly Action<int, TrackRow> _configure;
+		private TrackItem[] _items = [];
+		private QueueItem[]? _queue;
+		private JamMember[] _members = [];
+		private int _offset;
 
-		if (queue is not null) {
-			float row = TrackRow.Height * Scale;
-
-			for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
+		public RowSet(RightSidebar owner) {
+			_owner = owner;
+			_play = Play;
+			_select = Select;
+			_configure = Configure;
 		}
 
-		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]), offset >= 0 ? _selected - offset : -1, index => {
-			_selected = index + offset;
-			Refresh();
-		}, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : (index, row) => {
-			QueueItem item = queue[index];
+		public float Place(TrackItem[] items, float y, float left, float width, int offset, QueueItem[]? queue = null) {
+			_items = items;
+			_queue = queue;
+			_offset = offset;
+			_members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
 
-			if (item.Uid.Length == 0) return;
+			return _owner._kit.Tracks(items, y, _play, offset >= 0 ? _owner._selected - offset : -1, _select, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : _configure);
+		}
+
+		private void Play(int index) => Activate(_items[index].Uri, _queue?[index]);
+
+		private void Select(int index) {
+			_owner._selected = index + _offset;
+			_owner.Refresh();
+		}
+
+		private void Configure(int index, TrackRow row) {
+			if (_queue?[index] is not { Uid.Length: > 0 } item) return;
 
 			row.Uid = item.Uid;
-			row.QueuedBy = MemberOf(members, item.QueuedBy);
+			row.QueuedBy = MemberOf(_members, item.QueuedBy);
 			row.Remove = static uid => Player.RemoveFromQueue(uid);
-			row.DragMoved = _dragMoved;
-			row.Dropped = _dropped;
-		});
+			row.DragMoved = _owner._dragMoved;
+			row.Dropped = _owner._dropped;
+		}
+	}
+
+	private void AddSlots(QueueItem[] queue, float y) {
+		float row = TrackRow.Height * Scale;
+
+		for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
 	}
 
 	private string? _nameFor;
@@ -410,8 +446,12 @@ public sealed class RightSidebar : ScrollPage
 
 		if (!context.Contains(":playlist:", StringComparison.Ordinal) && !context.StartsWith("spotify:album:", StringComparison.Ordinal) && !context.Contains(":collection", StringComparison.Ordinal)) return null;
 
-		if (context == _nameFor) return _name;
+		if (context != _nameFor) FindName(context);
 
+		return _name;
+	}
+
+	private void FindName(string context) {
 		_nameFor = context;
 		_name = null;
 
@@ -431,8 +471,6 @@ public sealed class RightSidebar : ScrollPage
 				Tempo.Core.Log.Write($"Queue context name failed: {exception.Message}");
 			}
 		});
-
-		return null;
 	}
 
 	private void DragMoved(float screenY) {

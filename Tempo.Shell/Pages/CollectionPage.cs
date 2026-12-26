@@ -34,6 +34,7 @@ public sealed class CollectionPage : ScrollPage
 	private TimeSpan _total;
 	private (Collection? Collection, TimeSpan Total, string? User) _metaFor;
 	private string _meta = string.Empty;
+	private string _albumType = string.Empty;
 	private SortColumn _sort;
 	private bool _descending;
 	private Collection? _collection;
@@ -107,7 +108,11 @@ public sealed class CollectionPage : ScrollPage
 					Host.Post(() => {
 						if (load.IsCancellationRequested) return;
 
-						_collection ??= collection;
+						if (_collection is null) {
+							_collection = collection;
+							_albumType = collection.Description.Length > 0 ? Capitalise(collection.Description) : "Album";
+						}
+
 						_original.AddRange(collection.Tracks);
 
 						foreach (CollectionTrack track in collection.Tracks) _total += track.Duration;
@@ -240,10 +245,7 @@ public sealed class CollectionPage : ScrollPage
 		float listTop = listCardTop + (TableHeaderHeight * scale);
 		float albumAt = ShowsAlbum ? (ShowsAdded ? 0.45f : 0.55f) : -1f;
 		float extraAt = ShowsAdded ? 0.72f : -1f;
-		_kit.Tracks(_items, listTop, PlayTrack, _selected, index => {
-			_selected = index;
-			Refresh();
-		}, albumAt, extraAt, art: ShowsAlbum);
+		_kit.Tracks(_items, listTop, Play, _selected, Select, albumAt, extraAt, art: ShowsAlbum);
 
 		PlaceTable(listCardTop, scale, albumAt, extraAt);
 		_kit.End();
@@ -293,14 +295,14 @@ public sealed class CollectionPage : ScrollPage
 		float textX = coverX + cover + _kit.Left;
 		float textWidth = Wide - _kit.Left - textX;
 		string kind = collection.Kind switch {
-			LibraryKind.Album => collection.Description.Length > 0 ? Capitalise(collection.Description) : "Album",
+			LibraryKind.Album => _albumType,
 			LibraryKind.LikedSongs => "Playlist",
 			_ => "Public Playlist",
 		};
 
 		painter.Text(painter.GetUi(13f), kind, textX, coverY + (cover * 0.18f), 20f * scale, Theme.Foreground);
 
-		ITextFont titleFont = PageKit.TitleFont(painter, collection.Name, textWidth, [72f, 56f, 44f, 32f, 24f]);
+		ITextFont titleFont = PageKit.TitleFont(painter, collection.Name, textWidth, PageKit.CoverTitle);
 		painter.PushClip(textX, screenTop, textWidth, height);
 		painter.Text(titleFont, collection.Name, textX, coverY + (cover * 0.18f) + (22f * scale), titleFont.GetLineHeight(), Theme.Foreground);
 		painter.PopClip();
@@ -330,7 +332,7 @@ public sealed class CollectionPage : ScrollPage
 
 			string? target = i < collection.OwnerUris.Length ? collection.OwnerUris[i] : null;
 
-			if (Navigator.CanOpen(target)) x += _kit.Link(names[i], () => Navigator.Open?.Invoke(target!), x, metaY, line, bright: true);
+			if (Navigator.CanOpen(target)) x += _kit.EntityLink(names[i], target!, x, metaY, line);
 			else {
 				painter.Text(strong, names[i], x, metaY, line, Theme.Foreground);
 				x += strong.Measure(names[i]);
@@ -374,6 +376,29 @@ public sealed class CollectionPage : ScrollPage
 		});
 	}
 
+	private Action<int> Play => field ??= PlayTrack;
+
+	private Action<int> Select => field ??= index => {
+		_selected = index;
+		Refresh();
+	};
+
+	private Func<string> PlayIcon => field ??= () => IsPlayingHere() && Player.GetState() == PlaybackState.Playing ? "pause" : "play";
+
+	private Action TogglePlay => field ??= PlayCollection;
+
+	private Action Save => field ??= ToggleSave;
+
+	private Func<string> SaveIcon => field ??= () => _saved ? "saved" : "add-circle";
+
+	private Func<bool> IsSaved => field ??= () => _saved;
+
+	private (float X, float Y) _more;
+
+	private Action OpenMenu => field ??= () => {
+		if (Uri is { } uri) ContextMenus.Collection(this, _more.X, _more.Y, uri, false);
+	};
+
 	private void PaintActions(float top, float scale) {
 		float size = PlaySize * scale;
 		float x = _kit.Left;
@@ -381,22 +406,21 @@ public sealed class CollectionPage : ScrollPage
 		float centre = y + (size / 2f);
 		float glyph = 40f * scale;
 
-		_kit.PlayButton(() => IsPlayingHere() && Player.GetState() == PlaybackState.Playing ? "pause" : "play", PlayCollection, x, y, size);
+		_kit.PlayButton(PlayIcon, TogglePlay, x, y, size);
 		_kit.Glyph("shuffle", static () => Player.SetShuffle(!Player.GetShuffle()), x + size + (12f * scale), centre - (glyph / 2f), glyph).ActiveSource = static () => Player.GetShuffle();
 
 		float moreX = x + size + glyph + (24f * scale);
 
 		if (CanSave) {
-			GlyphButton save = _kit.Glyph("add-circle", ToggleSave, moreX, centre - (glyph / 2f), glyph, 30f);
-			save.IconSource = () => _saved ? "saved" : "add-circle";
-			save.ActiveSource = () => _saved;
+			GlyphButton save = _kit.Glyph("add-circle", Save, moreX, centre - (glyph / 2f), glyph, 30f);
+			save.IconSource = SaveIcon;
+			save.ActiveSource = IsSaved;
 			save.Tip = "Save to Your Library";
 			moreX += glyph + (12f * scale);
 		}
 
-		_kit.Glyph("more", () => {
-			if (Uri is { } uri) ContextMenus.Collection(this, moreX + (glyph / 2f), centre, uri, false);
-		}, moreX, centre - (glyph / 2f), glyph);
+		_more = (moreX + (glyph / 2f), centre);
+		_kit.Glyph("more", OpenMenu, moreX, centre - (glyph / 2f), glyph);
 	}
 
 	private static string Ago(int count, string unit) => count == 1 ? $"1 {unit} ago" : $"{count} {unit}s ago";

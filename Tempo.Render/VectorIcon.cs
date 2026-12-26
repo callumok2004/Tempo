@@ -1,6 +1,10 @@
 using D2D = Vortice.Direct2D1;
+using System.Buffers;
 using System.Globalization;
 using System.Numerics;
+using System.Text;
+
+using Microsoft.Win32.SafeHandles;
 
 using Tempo.Common.Render;
 using Tempo.Theming;
@@ -80,15 +84,28 @@ public sealed class VectorIcon : IVectorIcon, IDisposable
 
 	public static VectorIcon? Load(D2D.ID2D1Factory1 factory, string filePath) {
 		try {
-			return Parse(factory, File.ReadAllText(filePath));
+			using SafeFileHandle file = File.OpenHandle(filePath);
+			byte[] bytes = ArrayPool<byte>.Shared.Rent((int)RandomAccess.GetLength(file));
+			char[] text = ArrayPool<char>.Shared.Rent(bytes.Length);
+
+			try {
+				ReadOnlySpan<byte> read = bytes.AsSpan(0, RandomAccess.Read(file, bytes, 0));
+
+				if (read.StartsWith(Encoding.UTF8.Preamble)) read = read[Encoding.UTF8.Preamble.Length..];
+
+				return Parse(factory, text.AsSpan(0, Encoding.UTF8.GetChars(read, text)));
+			}
+			finally {
+				ArrayPool<char>.Shared.Return(text);
+				ArrayPool<byte>.Shared.Return(bytes);
+			}
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 			return null;
 		}
 	}
 
-	public static VectorIcon? Parse(D2D.ID2D1Factory1 factory, string svg) {
-		ReadOnlySpan<char> source = svg;
+	public static VectorIcon? Parse(D2D.ID2D1Factory1 factory, ReadOnlySpan<char> source) {
 		float viewBox = ReadViewBox(source, out float minX, out float minY);
 
 		List<Shape> shapes = [];

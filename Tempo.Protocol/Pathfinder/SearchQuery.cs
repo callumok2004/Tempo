@@ -1,4 +1,4 @@
-using System.Text;
+using System.Globalization;
 using System.Text.Json;
 
 using Tempo.Common.Spotify;
@@ -7,26 +7,21 @@ namespace Tempo.Protocol.Pathfinder;
 
 public static class SearchQuery
 {
+	public const int CardWidth = 150;
+
 	public static async Task<Entity[]> SuggestAsync(PathfinderClient client, string query, CancellationToken cancellation) {
 		string term = JsonSerializer.Serialize(query, PathfinderJson.Default.String);
-		using JsonDocument document = await client.QueryAsync("searchSuggestions", $"{{\"query\":{term},\"limit\":30,\"numberOfTopResults\":30,\"offset\":0,\"includeAuthors\":false,\"includeAudiobooks\":false,\"includePreReleases\":false}}", cancellation);
+		SearchReply? reply = await client.QueryAsync("searchSuggestions", $"{{\"query\":{term},\"limit\":30,\"numberOfTopResults\":30,\"offset\":0,\"includeAuthors\":false,\"includeAudiobooks\":false,\"includePreReleases\":false}}", PathfinderJson.Default.Search, cancellation);
 
 		List<Entity> entities = [];
 
-		if (!TryPath(document.RootElement, out JsonElement items, "data", "searchV2", "topResultsV2", "itemsV2")) return [];
+		foreach (Entry? entry in reply?.SearchV2?.TopResultsV2?.ItemsV2 ?? []) {
+			if (entry?.Item is not { Data: { } data } hit) continue;
 
-		foreach (JsonElement hit in items.EnumerateArray()) {
-			if (!TryPath(hit, out JsonElement wrapper, "item")) continue;
-
-			if (Text(wrapper, "__typename") == "SearchAutoCompleteEntity" && TryPath(wrapper, out JsonElement auto, "data")) {
-				string text = Text(auto, "text");
-
-				if (text.Length > 0) entities.Add(new Entity(EntityKind.Query, Text(auto, "uri"), text, string.Empty, null, TimeSpan.Zero));
-
-				continue;
+			if (hit.Typename == "SearchAutoCompleteEntity") {
+				if (data.Text is { Length: > 0 } text) entities.Add(new Entity(EntityKind.Query, data.Uri ?? string.Empty, text, string.Empty, null, TimeSpan.Zero));
 			}
-
-			if (TryPath(wrapper, out JsonElement data, "data") && Parse(data) is { } entity) entities.Add(entity);
+			else if (Parse(data) is { } entity) entities.Add(entity);
 		}
 
 		return [.. entities];
@@ -34,139 +29,64 @@ public static class SearchQuery
 
 	public static async Task<SearchResults> SearchAsync(PathfinderClient client, string query, CancellationToken cancellation) {
 		string term = JsonSerializer.Serialize(query, PathfinderJson.Default.String);
-		using JsonDocument document = await client.QueryAsync("searchDesktop", $"{{\"searchTerm\":{term},\"offset\":0,\"limit\":10,\"numberOfTopResults\":5,\"includeAudiobooks\":false,\"includeArtistHasConcertsField\":false,\"includePreReleases\":false,\"includeLocalConcertsField\":false,\"includeAuthors\":false}}", cancellation);
+		SearchReply? reply = await client.QueryAsync("searchDesktop", $"{{\"searchTerm\":{term},\"offset\":0,\"limit\":10,\"numberOfTopResults\":5,\"includeAudiobooks\":false,\"includeArtistHasConcertsField\":false,\"includePreReleases\":false,\"includeLocalConcertsField\":false,\"includeAuthors\":false}}", PathfinderJson.Default.Search, cancellation);
 
-		if (!TryPath(document.RootElement, out JsonElement search, "data", "searchV2")) return new SearchResults(query, null, [], [], [], [], [], [], [], []);
+		if (reply?.SearchV2 is not { } search) return new SearchResults(query, null, [], [], [], [], [], [], [], []);
 
 		Entity? top = null;
 
-		if (TryPath(search, out JsonElement topItems, "topResultsV2", "itemsV2")) {
-			foreach (JsonElement hit in topItems.EnumerateArray()) {
-				if (TryPath(hit, out JsonElement data, "item", "data") && Parse(data) is { } entity) {
-					top = entity;
-					break;
-				}
-			}
+		foreach (Entry? entry in search.TopResultsV2?.ItemsV2 ?? []) {
+			if ((top = Parse(entry?.Item?.Data)) is not null) break;
 		}
 
-		Entity[] tracks = Collect(search, "tracksV2", nested: true);
+		List<Entity> tracks = [];
 
-		return new SearchResults(query, top ?? (tracks.Length > 0 ? tracks[0] : null), tracks, Collect(search, "artists"), Collect(search, "albumsV2"), Collect(search, "playlists"), Collect(search, "podcasts"), Collect(search, "episodes"), Collect(search, "users"), Collect(search, "genres"));
+		foreach (Entry? entry in search.TracksV2?.Items ?? []) {
+			if (Parse(entry?.Item?.Data) is { } track) tracks.Add(track);
+		}
+
+		return new SearchResults(query, top ?? (tracks.Count > 0 ? tracks[0] : null), [.. tracks], Collect(search.Artists), Collect(search.AlbumsV2), Collect(search.Playlists), Collect(search.Podcasts), Collect(search.Episodes), Collect(search.Users), Collect(search.Genres));
 	}
 
-	private static Entity[] Collect(JsonElement search, string section, bool nested = false) {
-		if (!TryPath(search, out JsonElement items, section, "items")) return [];
-
+	public static Entity[] Collect(Listing<Hit>? listing) {
 		List<Entity> entities = [];
 
-		foreach (JsonElement wrapper in items.EnumerateArray()) {
-			JsonElement data;
-
-			if (nested ? TryPath(wrapper, out data, "item", "data") : TryPath(wrapper, out data, "data")) {
-				if (Parse(data) is { } entity) entities.Add(entity);
-			}
+		foreach (Hit? hit in listing?.Items ?? []) {
+			if (Parse(hit?.Data) is { } entity) entities.Add(entity);
 		}
 
 		return [.. entities];
 	}
 
-	public static Entity? Parse(JsonElement data) {
-		string uri = Text(data, "uri");
+	public static Entity? Parse(Item? data) {
+		if (data is null) return null;
 
-		switch (Text(data, "__typename")) {
+		string uri = data.Uri ?? string.Empty;
+		string name = data.Name ?? string.Empty;
+
+		switch (data.Typename) {
 			case "Track":
-				string album = TryPath(data, out JsonElement albumName, "albumOfTrack", "name") ? albumName.GetString() ?? string.Empty : string.Empty;
-				string? cover = TryPath(data, out JsonElement coverArt, "albumOfTrack", "coverArt") ? Image(coverArt) : null;
-				long milliseconds = TryPath(data, out JsonElement duration, "duration", "totalMilliseconds") ? duration.GetInt64() : 0;
-				(string[] trackArtistUris, string[] trackArtistNames) = ArtistRefs.Read(data);
-				return new Entity(EntityKind.Track, uri, Text(data, "name"), Artists(data), cover, TimeSpan.FromMilliseconds(milliseconds), album) { ArtistUris = trackArtistUris, ArtistNames = trackArtistNames, AlbumUri = ArtistRefs.AlbumUri(data) };
+				(string[] artistUris, string[] artistNames) = ArtistRefs.Read(data.Artists);
+				return new Entity(EntityKind.Track, uri, name, string.Join(", ", artistNames), data.AlbumOfTrack?.CoverArt?.Smallest(CardWidth), Length.Of(data.Duration), data.AlbumOfTrack?.Name ?? string.Empty) { ArtistUris = artistUris, ArtistNames = artistNames, AlbumUri = data.AlbumOfTrack?.Uri };
 			case "Artist":
-				string? avatar = TryPath(data, out JsonElement visuals, "visuals", "avatarImage") ? Image(visuals) : null;
-				return new Entity(EntityKind.Artist, uri, TryPath(data, out JsonElement name, "profile", "name") ? name.GetString() ?? string.Empty : string.Empty, "Artist", avatar, TimeSpan.Zero);
+				return new Entity(EntityKind.Artist, uri, data.Profile?.Name ?? string.Empty, "Artist", data.Visuals?.AvatarImage?.Smallest(CardWidth), TimeSpan.Zero);
 			case "Album":
-				string year = TryPath(data, out JsonElement date, "date", "year") && date.ValueKind == JsonValueKind.Number ? date.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
-				string albumArtists = Artists(data);
-				string subtitle = year.Length > 0 && albumArtists.Length > 0 ? $"{year} • {albumArtists}" : year + albumArtists;
-				return new Entity(EntityKind.Album, uri, Text(data, "name"), subtitle, TryPath(data, out JsonElement albumCover, "coverArt") ? Image(albumCover) : null, TimeSpan.Zero);
+				string year = data.Date?.Year?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+				string artists = string.Join(", ", ArtistRefs.Read(data.Artists).Names);
+				return new Entity(EntityKind.Album, uri, name, year.Length > 0 && artists.Length > 0 ? $"{year} • {artists}" : year + artists, data.CoverArt?.Smallest(CardWidth), TimeSpan.Zero);
 			case "Playlist":
-				string owner = TryPath(data, out JsonElement ownerName, "ownerV2", "data", "name") ? ownerName.GetString() ?? string.Empty : string.Empty;
-				string? image = TryPath(data, out JsonElement images, "images", "items") && images.GetArrayLength() > 0 ? Image(images[0]) : null;
-				return new Entity(EntityKind.Playlist, uri, Text(data, "name"), owner.Length > 0 ? $"By {owner}" : "Playlist", image, TimeSpan.Zero) { Description = StripTags(Text(data, "description")) };
+				string? image = data.Images?.Items is [{ } first, ..] ? first.Smallest(CardWidth) : null;
+				return new Entity(EntityKind.Playlist, uri, name, data.OwnerV2?.Data?.Name is { Length: > 0 } owner ? $"By {owner}" : "Playlist", image, TimeSpan.Zero) { Description = Html.Strip(data.Description) };
 			case "Podcast":
-				string publisher = TryPath(data, out JsonElement publisherName, "publisher", "name") ? publisherName.GetString() ?? string.Empty : string.Empty;
-				return new Entity(EntityKind.Podcast, uri, Text(data, "name"), publisher, TryPath(data, out JsonElement podcastCover, "coverArt") ? Image(podcastCover) : null, TimeSpan.Zero);
+				return new Entity(EntityKind.Podcast, uri, name, data.Publisher?.Name ?? string.Empty, data.CoverArt?.Smallest(CardWidth), TimeSpan.Zero);
 			case "Episode":
-				string show = TryPath(data, out JsonElement showName, "podcastV2", "data", "name") ? showName.GetString() ?? string.Empty : string.Empty;
-				return new Entity(EntityKind.Episode, uri, Text(data, "name"), show, TryPath(data, out JsonElement episodeCover, "coverArt") ? Image(episodeCover) : null, TimeSpan.FromMilliseconds(TryPath(data, out JsonElement episodeDuration, "duration", "totalMilliseconds") ? episodeDuration.GetInt64() : 0));
+				return new Entity(EntityKind.Episode, uri, name, data.PodcastV2?.Data?.Name ?? string.Empty, data.CoverArt?.Smallest(CardWidth), Length.Of(data.Duration));
 			case "User":
-				string? userImage = TryPath(data, out JsonElement userAvatar, "avatar") ? Image(userAvatar) : null;
-				return new Entity(EntityKind.Profile, uri, Text(data, "displayName") is { Length: > 0 } display ? display : Text(data, "name"), "Profile", userImage, TimeSpan.Zero);
+				return new Entity(EntityKind.Profile, uri, data.DisplayName is { Length: > 0 } display ? display : name, "Profile", data.Avatar?.Smallest(CardWidth), TimeSpan.Zero);
 			case "Genre":
-				return new Entity(EntityKind.Genre, uri, Text(data, "name"), string.Empty, TryPath(data, out JsonElement genreImage, "image") ? Image(genreImage) : null, TimeSpan.Zero);
+				return new Entity(EntityKind.Genre, uri, name, string.Empty, data.Image?.Smallest(CardWidth), TimeSpan.Zero);
 			default:
 				return null;
 		}
-	}
-
-	private static string Artists(JsonElement data) {
-		if (!TryPath(data, out JsonElement items, "artists", "items")) return string.Empty;
-
-		StringBuilder builder = new();
-
-		foreach (JsonElement artist in items.EnumerateArray()) {
-			if (!TryPath(artist, out JsonElement name, "profile", "name")) continue;
-
-			if (builder.Length > 0) builder.Append(", ");
-
-			builder.Append(name.GetString());
-		}
-
-		return builder.ToString();
-	}
-
-	internal static string? Image(JsonElement image) {
-		if (!image.TryGetProperty("sources", out JsonElement sources) || sources.ValueKind != JsonValueKind.Array || sources.GetArrayLength() == 0) return null;
-
-		string? best = null;
-		int bestWidth = int.MaxValue;
-
-		foreach (JsonElement source in sources.EnumerateArray()) {
-			int width = source.TryGetProperty("width", out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 300;
-
-			if (width < 150 || width >= bestWidth) continue;
-
-			bestWidth = width;
-			best = Text(source, "url");
-		}
-
-		return best ?? Text(sources[0], "url");
-	}
-
-	private static bool TryPath(JsonElement element, out JsonElement result, params ReadOnlySpan<string> path) {
-		result = element;
-
-		foreach (string segment in path) {
-			if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty(segment, out result) || result.ValueKind == JsonValueKind.Null) return false;
-		}
-
-		return true;
-	}
-
-	private static string Text(JsonElement element, string property) =>
-		element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
-
-	private static string? StripTags(ReadOnlySpan<char> html) {
-		if (html.IsEmpty) return null;
-
-		StringBuilder builder = new(html.Length);
-		bool tag = false;
-
-		foreach (char c in html) {
-			if (c == '<') tag = true;
-			else if (c == '>') tag = false;
-			else if (!tag) builder.Append(c);
-		}
-
-		return System.Net.WebUtility.HtmlDecode(builder.ToString());
 	}
 }
