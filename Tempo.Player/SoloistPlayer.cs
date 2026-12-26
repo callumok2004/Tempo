@@ -863,6 +863,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		foreach (JsonElement entry in list.EnumerateArray()) {
 			if (!entry.TryGetProperty("item", out JsonElement item) || ParseItem(item) is not { } track) continue;
 
+			if (track.Uri.StartsWith("spotify:media:", StringComparison.Ordinal)) continue;
+
 			string uid = entry.TryGetProperty("uid", out JsonElement id) ? id.GetString() ?? string.Empty : string.Empty;
 			QueueSource source = entry.TryGetProperty("source", out JsonElement kind) ? kind.GetString() switch {
 				"queue" => QueueSource.Queue,
