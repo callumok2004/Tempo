@@ -22,6 +22,7 @@ public sealed class TrackView : ScrollPage
 	private HeaderImage _header => _headerImage ??= new HeaderImage(this);
 
 	private TrackPage? _track;
+	private string[] _details = [];
 	private ArtistPage? _artist;
 	private TrackItem[] _popular = [];
 	private Lyrics? _lyrics;
@@ -61,6 +62,7 @@ public sealed class TrackView : ScrollPage
 					if (load.IsCancellationRequested) return;
 
 					_track = track;
+					_details = [track.AlbumName ?? string.Empty, track.Year, MainView.Format(track.Track.Duration), track.PlayCount > 0 ? track.PlayCount.ToString("N0", CultureInfo.InvariantCulture) : string.Empty];
 					_status = null;
 					Refresh();
 				});
@@ -165,7 +167,7 @@ public sealed class TrackView : ScrollPage
 		if (_artist is { } artist) {
 			if (_popular.Length > 0) {
 				y = _kit.Title(painter, $"Popular Tracks by {artist.Name}", null, y);
-				y = _kit.Tracks(_popular, y, PlayPopular, index => index == _selected, index => {
+				y = _kit.Tracks(_popular, y, PlayPopular, _selected, index => {
 					_selected = index;
 					Refresh();
 				}, extraAt: 0.6f) + (24f * scale);
@@ -228,7 +230,7 @@ public sealed class TrackView : ScrollPage
 			if (!clipped) clipped = !HeaderLink(strong, names[i], i < uris.Length ? uris[i] : null, ref x, metaY, line, right, true);
 		}
 
-		foreach (string part in (ReadOnlySpan<string>)[track.AlbumName ?? string.Empty, track.Year, MainView.Format(track.Track.Duration), track.PlayCount > 0 ? track.PlayCount.ToString("N0", CultureInfo.InvariantCulture) : string.Empty]) {
+		foreach (string part in _details) {
 			if (clipped) break;
 
 			if (part.Length == 0) continue;

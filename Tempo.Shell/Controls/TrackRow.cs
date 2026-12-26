@@ -36,18 +36,29 @@ public sealed class TrackRow : Panel
 
 	public float ExtraX { get; set; } = -1f;
 
-	public Action<TrackRow>? Play { get; set; }
+	public Action<int>? Play { get; set; }
 
-	public Action<TrackRow>? Select { get; set; }
+	public Action<int>? Select { get; set; }
 
-	public JamMember? QueuedBy { get; set; }
+	public string? Uid { get; set; }
 
-	public Action<TrackRow>? Remove { get; set; }
+	public JamMember? QueuedBy {
+		get;
+		set {
+			if (ReferenceEquals(field, value)) return;
+
+			field = value;
+			_queuedTip = null;
+		}
+	}
+
+	public Action<string>? Remove { get; set; }
 
 	public Action<TrackRow, float>? DragMoved { get; set; }
 
-	public Action<TrackRow>? Dropped { get; set; }
+	public Action<string>? Dropped { get; set; }
 
+	private string? _queuedTip;
 	private bool _pressed;
 	private bool _dragging;
 	private float _pressY;
@@ -90,22 +101,23 @@ public sealed class TrackRow : Panel
 		_links.Hover(x, y);
 		Cursor = _links.IsHovering || OverNumber(x) ? CursorCode.Hand : CursorCode.Arrow;
 
-		if (QueuedBy is { } member && OverQueuedBy(x, y)) Tooltip.Hover(this, $"Queued by {member.Name}");
+		if (QueuedBy is { } member && OverQueuedBy(x, y)) Tooltip.Hover(this, _queuedTip ??= $"Queued by {member.Name}");
 		else Tooltip.Leave(this);
 	}
 
 	private void TogglePlay() {
 		if (IsCurrent && Player.GetState() is PlaybackState.Playing or PlaybackState.Paused) Player.TogglePause();
-		else Play?.Invoke(this);
+		else Play?.Invoke(Index);
 	}
 
 	public override bool OnMousePressed(MouseButton button, float x, float y) {
 		if (Item is not { } item) return false;
 
 		if (button == MouseButton.Right) {
-			Select?.Invoke(this);
-			Action<TrackRow>? remove = Remove;
-			ContextMenus.Track(this, x, y, item.Uri, item.ArtistNames, item.ArtistUris, item.AlbumUri, remove is null ? null : () => remove(this));
+			Select?.Invoke(Index);
+			Action<string>? remove = Remove;
+			string? uid = Uid;
+			ContextMenus.Track(this, x, y, item.Uri, item.ArtistNames, item.ArtistUris, item.AlbumUri, remove is null || uid is null ? null : () => remove(uid));
 			return true;
 		}
 
@@ -119,7 +131,7 @@ public sealed class TrackRow : Panel
 		}
 
 		if (OverNumber(x)) TogglePlay();
-		else Select?.Invoke(this);
+		else Select?.Invoke(Index);
 
 		if (DragMoved is null) return true;
 
@@ -134,7 +146,7 @@ public sealed class TrackRow : Panel
 
 		if (OverNumber(x)) return true;
 
-		if (!_links.Press(x, y)) Play?.Invoke(this);
+		if (!_links.Press(x, y)) Play?.Invoke(Index);
 
 		return true;
 	}
@@ -148,7 +160,8 @@ public sealed class TrackRow : Panel
 			Ui?.SetMouseCapture(null);
 
 			if (dragged) {
-				Dropped?.Invoke(this);
+				if (Uid is { } uid) Dropped?.Invoke(uid);
+
 				return true;
 			}
 		}
@@ -187,7 +200,9 @@ public sealed class TrackRow : Panel
 			if (hover) Draw.Icon(painter, isPlaying ? "pause" : "play", number + (16f * scale), y + (row / 2f), 14f * scale, Theme.Foreground);
 			else if (isPlaying) Equalizer(painter, number + (16f * scale), y + (row / 2f), scale, true);
 			else {
-				string index = track.Number.ToString(CultureInfo.InvariantCulture);
+				Span<char> buffer = stackalloc char[11];
+				track.Number.TryFormat(buffer, out int written, provider: CultureInfo.InvariantCulture);
+				ReadOnlySpan<char> index = buffer[..written];
 				Draw.Text(painter, body, index, number + (16f * scale) - (body.Measure(index) / 2f), y, row, current ? Theme.Accent : dim);
 			}
 
@@ -253,7 +268,7 @@ public sealed class TrackRow : Panel
 
 		if (!ShowDuration) return;
 
-		string length = MainView.Format(track.Duration);
+		ReadOnlySpan<char> length = MainView.Format(track.Duration, stackalloc char[16]);
 		Draw.Text(painter, body, length, right - body.Measure(length) - (16f * scale), y, row, dim);
 	}
 

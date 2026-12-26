@@ -321,8 +321,8 @@ public sealed class PlayerBar : Panel
 		float progressY = ScreenY + ProgressCentreY;
 		float width = ProgressWidth;
 		ITextFont time = painter.GetUi(11f);
-		string elapsed = MainView.Format(position);
-		string total = MainView.Format(duration);
+		ReadOnlySpan<char> elapsed = MainView.Format(position, stackalloc char[16]);
+		ReadOnlySpan<char> total = MainView.Format(duration, stackalloc char[16]);
 
 		Draw.Text(painter, time, elapsed, progressX - time.Measure(elapsed) - (12f * scale), progressY - (8f * scale), 16f * scale, Theme.DescriptionForeground);
 		Draw.Text(painter, time, total, progressX + width + (12f * scale), progressY - (8f * scale), 16f * scale, Theme.DescriptionForeground);

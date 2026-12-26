@@ -32,6 +32,8 @@ public sealed class CollectionPage : ScrollPage
 	private readonly TableHeader _table;
 
 	private TimeSpan _total;
+	private (Collection? Collection, TimeSpan Total, string? User) _metaFor;
+	private string _meta = string.Empty;
 	private SortColumn _sort;
 	private bool _descending;
 	private Collection? _collection;
@@ -238,7 +240,7 @@ public sealed class CollectionPage : ScrollPage
 		float listTop = listCardTop + (TableHeaderHeight * scale);
 		float albumAt = ShowsAlbum ? (ShowsAdded ? 0.45f : 0.55f) : -1f;
 		float extraAt = ShowsAdded ? 0.72f : -1f;
-		_kit.Tracks(_items, listTop, PlayTrack, index => index == _selected, index => {
+		_kit.Tracks(_items, listTop, PlayTrack, _selected, index => {
 			_selected = index;
 			Refresh();
 		}, albumAt, extraAt, art: ShowsAlbum);
@@ -279,11 +281,7 @@ public sealed class CollectionPage : ScrollPage
 
 		painter.PushRoundedClip(cardX, cardY, cardWidth, cardHeight, cardRadius);
 
-		string? image = collection.ImageUrl;
-		painter.Custom((target, ox, oy) => {
-			if (!_header.Draw(target, image, ox + cardX, oy + cardY, cardWidth, cardHeight)) target.FillRectangle(ox + cardX, oy + cardY, cardWidth, cardHeight, Theme.Accent.WithAlpha(0.14f));
-		});
-
+		painter.Header(_header, collection.ImageUrl, cardX, cardY, cardWidth, cardHeight, Theme.Accent.WithAlpha(0.14f));
 		painter.PopRoundedClip();
 		painter.StrokeRoundedRectangle(cardX + (0.5f * scale), cardY + (0.5f * scale), cardWidth - scale, cardHeight - scale, cardRadius, scale, Theme.CardBorder);
 
@@ -340,17 +338,22 @@ public sealed class CollectionPage : ScrollPage
 		}
 
 		painter.PushClip(x, screenTop, MathF.Max(0f, right - x), height);
-		painter.Text(meta, names.Length > 0 ? Meta(collection, false) : Meta(collection, true), x, metaY, line, Theme.Foreground);
+		painter.Text(meta, Meta(collection), x, metaY, line, Theme.Foreground);
 		painter.PopClip();
 	}
 
-	private string Meta(Collection collection, bool withOwner) {
+	private string Meta(Collection collection) {
+		string? user = Session.GetUsername();
+
+		if (ReferenceEquals(_metaFor.Collection, collection) && _metaFor.Total == _total && _metaFor.User == user) return _meta;
+
+		_metaFor = (collection, _total, user);
 		string songs = collection.TotalCount == 1 ? "1 song" : $"{collection.TotalCount.ToString("N0", CultureInfo.InvariantCulture)} songs";
 		string length = _total.TotalHours >= 1 ? $"{(int)_total.TotalHours} hr {_total.Minutes} min" : $"{_total.Minutes} min {_total.Seconds} sec";
-		string owner = collection.Kind == LibraryKind.LikedSongs ? Session.GetUsername() ?? string.Empty : collection.Owner;
+		string owner = collection.Kind == LibraryKind.LikedSongs ? user ?? string.Empty : collection.Owner;
 		string year = collection.Year is { Length: > 0 } value ? $" • {value}" : string.Empty;
 
-		return withOwner ? $"{owner}{year} • {songs}, {length}" : $"{year} • {songs}, {length}";
+		return _meta = collection.OwnerNames.Length == 0 ? $"{owner}{year} • {songs}, {length}" : $"{year} • {songs}, {length}";
 	}
 
 	private bool _saved;

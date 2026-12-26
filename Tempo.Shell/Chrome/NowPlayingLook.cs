@@ -40,11 +40,11 @@ public sealed class NowPlayingLook(Panel root)
 	}
 
 	private async Task LoadAsync(string url) {
-		byte[]? data = await Images.GetBytesAsync(url);
+		string? path = await Images.GetPathAsync(url);
 
-		if (data is null) return;
+		if (path is null) return;
 
-		(Color? seed, IDecodedImage? decoded) = await Task.Run(() => (Renders.ExtractSeedColor(data), Renders.DecodeImage(data, CoverDecodeSize)));
+		(Color? seed, IDecodedImage? decoded) = await Task.Run(() => (Renders.ExtractSeedColor(path), Renders.DecodeImage(path, CoverDecodeSize)));
 
 		Host.Post(() => {
 			using IDecodedImage? pixels = decoded;

@@ -238,29 +238,31 @@ public sealed class PageKit
 		return card;
 	}
 
-	public float Tracks(IReadOnlyList<TrackItem> items, float y, Action<int> play, Func<int, bool> selected, Action<int> select, float albumAt = -1f, float extraAt = -1f, bool art = true, float? left = null, float? width = null, int first = 0, bool numbers = true, bool durations = true, Action<int, TrackRow>? configure = null) {
+	public float Tracks(IReadOnlyList<TrackItem> items, float y, Action<int> play, int selected, Action<int> select, float albumAt = -1f, float extraAt = -1f, bool art = true, float? left = null, float? width = null, int first = 0, int count = int.MaxValue, bool numbers = true, bool durations = true, Action<int, TrackRow>? configure = null) {
 		float scale = Scale;
 		float row = TrackRow.Height * scale;
 		float inset = 8f * scale;
 		float x0 = (left ?? Left) - inset;
 		float area = (width ?? Width) + (inset * 2f);
 
-		for (int i = first + Math.Max(0, (int)(-y / row)); i < items.Count; i++) {
+		int end = Math.Min(items.Count, count);
+
+		for (int i = first + Math.Max(0, (int)(-y / row)); i < end; i++) {
 			float rowY = y + ((i - first) * row);
 
 			if (rowY > _owner.Tall) break;
 
-			int index = i;
 			TrackRow track = _rows.Take();
 			track.Bind(items[i], i);
 			track.ShowArt = art;
 			track.ShowNumber = numbers;
 			track.ShowDuration = durations;
-			track.Selected = selected(i);
+			track.Selected = i == selected;
 			track.AlbumX = albumAt >= 0f ? inset + ((area - (inset * 2f)) * albumAt) : -1f;
 			track.ExtraX = extraAt >= 0f ? inset + ((area - (inset * 2f)) * extraAt) : -1f;
-			track.Play = _ => play(index);
-			track.Select = _ => select(index);
+			track.Play = play;
+			track.Select = select;
+			track.Uid = null;
 			track.QueuedBy = null;
 			track.Remove = null;
 			track.DragMoved = null;
@@ -269,7 +271,7 @@ public sealed class PageKit
 			track.SetBounds(x0, rowY, area, row);
 		}
 
-		return y + ((items.Count - first) * row);
+		return y + ((end - first) * row);
 	}
 
 	public static ITextFont TitleFont(Canvas painter, string title, float width, ReadOnlySpan<float> sizes) {

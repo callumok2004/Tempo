@@ -33,6 +33,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_content = content;
 		_connect = connect;
 		_connect.OnQueueChanged(Notify);
+		_connect.OnPlaybackSettingsChanged(RefreshAudioSettings);
 	}
 
 	private Process? _process;
@@ -357,17 +358,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		}
 	}
 
-	private string? _codec;
-
 	private void Output(string? line) {
 		if (line is not { Length: > 0 }) return;
 
-		Observe(line);
-
 		if (!line.Contains("] ", StringComparison.Ordinal) || line.Contains(" W [", StringComparison.Ordinal) || line.Contains(" E [", StringComparison.Ordinal) || line.Contains("Transition", StringComparison.Ordinal) || line.Contains("reason_end", StringComparison.Ordinal) || line.Contains("next_transition", StringComparison.Ordinal) || line.Contains("unplayable", StringComparison.Ordinal) || line.Contains("AdvanceStuck", StringComparison.Ordinal) || line.Contains("play, context uri", StringComparison.Ordinal)) Log.Write($"soloist: {line}");
 	}
-
-	private const int LosslessThreshold = 400_000;
 
 	private static string SettingsPath => Path.Combine(UserData.Directory, "audio.json");
 
@@ -378,134 +373,78 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private string? _resumeUri;
 	private Timer? _restartTimer;
 
-	public AudioSettings GetAudioSettings() => _audio ??= AccountSettings(LoadAudioSettings());
+	private int _revision;
+	private int _savedRevision;
 
-	private const int GaplessField = 9;
-	private const int CrossfadeField = 10;
-	private const int CrossfadeDurationField = 11;
+	public AudioSettings GetAudioSettings() => _audio ??= LoadAudioSettings();
 
-	private static AudioSettings AccountSettings(AudioSettings local) {
-		byte[] data;
+	public void RefreshAudioSettings() => _ = SyncAudioSettingsAsync();
+
+	private Task<string> GetDeviceIdAsync() => File.ReadAllTextAsync(Path.Combine(DataDirectory, "data", ".device_id"), _lifetime.Token);
+
+	private static bool IsSettingsFailure(Exception exception) => exception is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException;
+
+	private async Task SyncAudioSettingsAsync() {
+		int revision = _revision;
+
+		if (revision != _savedRevision) return;
 
 		try {
-			data = File.ReadAllBytes(Path.Combine(DataDirectory, "data", "cache", "user_settings"));
-		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-			return local;
-		}
+			string device = (await GetDeviceIdAsync()).Trim();
+			AccountAudio account = await _content.GetAccountAudioAsync(device, _lifetime.Token);
 
-		ReadOnlySpan<byte> span = data;
-		AudioSettings result = local;
+			if (revision != _revision) return;
 
-		while (Field(ref span, out int number, out ReadOnlySpan<byte> entry)) {
-			if (number != 1) continue;
+			AudioSettings current = GetAudioSettings();
+			AudioSettings synced = current.With(account);
 
-			int id = -1;
-			long value = -1;
-
-			while (Field(ref entry, out int inner, out ReadOnlySpan<byte> payload)) {
-				if (inner == 2) id = (int)Varint(ref payload);
-				else if (inner == 3) {
-					while (Field(ref payload, out int kind, out ReadOnlySpan<byte> raw))
-						if (kind is 2 or 3) value = Varint(ref raw);
-				}
+			if (synced != current) {
+				_audio = synced;
+				SaveAudioSettings(synced);
+				Notify();
 			}
 
-			if (value < 0) continue;
-
-			result = id switch {
-				GaplessField => result with { Gapless = value != 0 },
-				CrossfadeField => result with { Crossfade = value != 0 },
-				CrossfadeDurationField => result with { CrossfadeSeconds = (int)Math.Round(value / 1000.0) },
-				_ => result,
-			};
+			if (account.Quality is null && synced.Quality > 0) await _content.WriteStreamingQualityAsync(device, synced.Quality, _lifetime.Token);
 		}
-
-		return result;
-	}
-
-	private static bool Field(ref ReadOnlySpan<byte> span, out int number, out ReadOnlySpan<byte> payload) {
-		payload = default;
-		number = 0;
-
-		if (span.IsEmpty) return false;
-
-		long tag = Varint(ref span);
-		number = (int)(tag >> 3);
-
-		switch (tag & 7) {
-			case 0:
-				int start = span.Length;
-				ReadOnlySpan<byte> copy = span;
-				Varint(ref span);
-				payload = copy[..(start - span.Length)];
-				return true;
-			case 2:
-				int length = (int)Varint(ref span);
-
-				if (length < 0 || length > span.Length) return false;
-
-				payload = span[..length];
-				span = span[length..];
-				return true;
-			case 5:
-				if (span.Length < 4) return false;
-
-				span = span[4..];
-				return true;
-			case 1:
-				if (span.Length < 8) return false;
-
-				span = span[8..];
-				return true;
-			default:
-				return false;
+		catch (Exception exception) when (IsSettingsFailure(exception)) {
+			Log.Write($"Soloist: account settings not synced: {exception.Message}");
 		}
 	}
 
-	private static long Varint(ref ReadOnlySpan<byte> span) {
-		long value = 0;
-		int shift = 0;
-
-		while (!span.IsEmpty && shift < 64) {
-			byte current = span[0];
-			span = span[1..];
-			value |= (long)(current & 0x7F) << shift;
-
-			if ((current & 0x80) == 0) break;
-
-			shift += 7;
-		}
-
-		return value;
-	}
-
-	public void SetAudioSettings(AudioSettings settings) {
-		_audio = settings;
-
+	private static void SaveAudioSettings(AudioSettings settings) {
 		try {
 			File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, PlayerJson.Default.AudioSettings));
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 			Log.Write($"Soloist: could not save audio settings: {exception.Message}");
 		}
+	}
 
+	public void SetAudioSettings(AudioSettings settings) {
+		Interlocked.Increment(ref _revision);
+		_audio = settings;
+		SaveAudioSettings(settings);
 		Notify();
 		_restartTimer ??= new Timer(_ => _ = ApplyAsync());
 		_restartTimer.Change(700, Timeout.Infinite);
 	}
 
 	private async Task ApplyAsync() {
-		if (_audio is { } audio) {
-			try {
-				await _content.WritePlaybackSettingsAsync(audio.Gapless, audio.Crossfade, audio.CrossfadeSeconds * 1000, _lifetime.Token);
-			}
-			catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) {
-				Log.Write($"Soloist: account playback settings not saved: {exception.Message}");
-			}
+		int revision = _revision;
+		AudioSettings audio = GetAudioSettings();
+
+		try {
+			await _content.WritePlaybackSettingsAsync(audio.Gapless, audio.Crossfade, audio.CrossfadeSeconds * 1000, _lifetime.Token);
+
+			await _content.WriteStreamingQualityAsync((await GetDeviceIdAsync()).Trim(), audio.Quality, _lifetime.Token);
+		}
+		catch (Exception exception) when (IsSettingsFailure(exception)) {
+			Log.Write($"Soloist: account settings not saved: {exception.Message}");
 		}
 
+		_savedRevision = revision;
 		Restart();
+		await SyncAudioSettingsAsync();
 	}
 
 	private void Restart() {
@@ -515,7 +454,6 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_resumeAt = (long)GetPosition().TotalMilliseconds;
 		_resumeUri = _track?.Uri;
 		_quality = null;
-		_codec = null;
 		_restarting = true;
 		Log.Write("Soloist: restarting to apply audio settings");
 
@@ -536,6 +474,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		return AudioSettings.Default;
 	}
 
+	private static readonly string[] EqualizerBands = ["low_shelf", "low_peak", "low_mid_peak", "high_mid_peak", "high_peak", "high_shelf"];
+
 	private string[] Prefs() {
 		AudioSettings audio = GetAudioSettings();
 
@@ -545,11 +485,24 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 			$"audio.crossfade_v2={Flag(audio.Crossfade)}",
 			$"audio.crossfade.time_v2={audio.CrossfadeSeconds * 1000}",
 			$"audio.gapless_v2={Flag(audio.Gapless)}",
-			$"audio.normalize_v2={Flag(audio.Normalize)}",
+			$"audio.allow_downgrade={Flag(audio.AutoAdjust)}",
+			$"audio.automix={Flag(audio.Automix)}",
+			$"audio.downmixer_v2={Flag(audio.Mono)}",
+			$"audio.equalizer_v2={Flag(audio.Equalizer)}",
+			.. EqualizerBands.Select((band, index) => $"audio.equalizer.{band}_gain_v2={EncodeGain(audio.GetGain(index))}"),
 		];
 	}
 
+	private static int EncodeGain(float gain) => (int)Math.Round(Math.Clamp((double)gain / AudioSettings.MaxGain, -1d, 1d) * int.MaxValue);
+
 	private static string Flag(bool value) => value ? "true" : "false";
+
+	private static string Normalization(AudioSettings audio) => (audio.Normalize, audio.Loudness) switch {
+		(false, _) => "off",
+		(true, LoudnessLevel.Quiet) => "quiet",
+		(true, LoudnessLevel.Loud) => "loud",
+		_ => "normal",
+	};
 
 	private void ApplyQualityPrefs() {
 		string users = Path.Combine(DataDirectory, "data", "settings", "Users");
@@ -585,53 +538,6 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		}
 	}
 
-	private void Observe(string line) {
-		int average = line.IndexOf("FileStreamer file average bitrate: ", StringComparison.Ordinal);
-
-		if (average >= 0) {
-			if (int.TryParse(line.AsSpan(average + 35).Trim(), out int averageBits) && averageBits > 0) SetQuality(averageBits >= LosslessThreshold ? "Lossless" : $"{RoundBitrate(averageBits)} kbps");
-
-			return;
-		}
-
-		int codec = line.IndexOf("] codec: ", StringComparison.Ordinal);
-
-		if (codec >= 0) {
-			_codec = line[(codec + 9)..].Trim();
-			return;
-		}
-
-		int bitrate = line.IndexOf("] bitrate: ", StringComparison.Ordinal);
-
-		if (bitrate < 0 || _codec is null) return;
-
-		ReadOnlySpan<char> value = line.AsSpan(bitrate + 11);
-		int end = value.IndexOf(' ');
-
-		if (!int.TryParse(end > 0 ? value[..end] : value, out int bits) || bits <= 0) return;
-
-		SetQuality(_codec.Equals("flac", StringComparison.OrdinalIgnoreCase) ? "Lossless" : $"{bits / 1000} kbps {Capitalise(_codec)}");
-	}
-
-	private static int RoundBitrate(int bits) {
-		int kbps = bits / 1000;
-
-		foreach (int tier in (ReadOnlySpan<int>)[96, 160, 320]) {
-			if (Math.Abs(kbps - tier) <= tier / 5) return tier;
-		}
-
-		return kbps;
-	}
-
-	private void SetQuality(string quality) {
-		if (quality == _quality) return;
-
-		_quality = quality;
-		Notify();
-	}
-
-	private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
-
 	private Process Launch(string key) {
 		ProcessStartInfo start = new(Executable) {
 			UseShellExecute = false,
@@ -641,7 +547,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 			WorkingDirectory = DataDirectory,
 		};
 
-		foreach (string argument in (ReadOnlySpan<string>)["-n", DeviceName, "-k", key, "-D", Path.Combine(DataDirectory, "data"), "-C", Path.Combine(DataDirectory, "cache"), "-w", "127.0.0.1:0", "-v", "-i", ((int)MathF.Round(_volume * 100f)).ToString(System.Globalization.CultureInfo.InvariantCulture)]) start.ArgumentList.Add(argument);
+		foreach (string argument in (ReadOnlySpan<string>)["-n", DeviceName, "-k", key, "-D", Path.Combine(DataDirectory, "data"), "-C", Path.Combine(DataDirectory, "cache"), "-w", "127.0.0.1:0", "-v", "--volume-normalization", Normalization(GetAudioSettings()), "-i", ((int)MathF.Round(_volume * 100f)).ToString(System.Globalization.CultureInfo.InvariantCulture)]) start.ArgumentList.Add(argument);
 
 		Process process = ProcessGroup.Start(start) ?? throw new InvalidOperationException("Could not start Soloist.");
 		process.OutputDataReceived += (_, line) => Output(line.Data);
@@ -698,7 +604,10 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				_active = root.GetProperty("is_active").GetBoolean();
 				SetSetup(_loggedIn ? null : $"Open Spotify on any device and choose \"{DeviceName}\" in the device list to finish setup.");
 
-				if (_loggedIn) _connect.Attach();
+				if (_loggedIn) {
+					_connect.Attach();
+					RefreshAudioSettings();
+				}
 
 				if (_loggedIn && _resume) {
 					_resume = false;
@@ -713,6 +622,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				ApplyPosition(root.GetProperty("position"));
 				ApplyVolume(root);
 				ApplyOptions(root);
+				ApplyQuality(root);
 
 				if (root.TryGetProperty("is_active", out JsonElement active)) _active = active.GetBoolean();
 
@@ -811,6 +721,22 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_volume = value;
 		_savedVolume = value;
 		SaveVolume(value);
+	}
+
+	private void ApplyQuality(JsonElement root) {
+		if (!root.TryGetProperty("audio_quality", out JsonElement quality) || quality.ValueKind != JsonValueKind.Object) {
+			_quality = null;
+			return;
+		}
+
+		_quality = quality.GetProperty("tier").GetString() switch {
+			"low" => "Low",
+			"normal" => "Normal",
+			"high" => "High",
+			"very_high" => "Very high",
+			"lossless" => quality.TryGetProperty("source_bit_depth", out JsonElement depth) && depth.ValueKind == JsonValueKind.Number ? $"Lossless {depth.GetInt32()}-bit" : "Lossless",
+			_ => null,
+		};
 	}
 
 	private void ApplyOptions(JsonElement root) {

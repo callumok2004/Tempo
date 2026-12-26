@@ -29,6 +29,7 @@ public interface IPlayer
 	void Seek(TimeSpan position);
 	void SetVolume(float volume);
 	void SetAudioSettings(AudioSettings settings);
+	void RefreshAudioSettings();
 	bool HasKey();
 	void SetKey(string key);
 

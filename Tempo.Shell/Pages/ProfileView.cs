@@ -18,6 +18,9 @@ public sealed class ProfileView : ScrollPage
 
 	private ProfilePage? _profile;
 	private Color? _tint;
+	private string _playlistCount = string.Empty;
+	private string _followerCount = string.Empty;
+	private string _followingCount = string.Empty;
 	private Entity[] _topArtists = [];
 	private TrackItem[] _topTracks = [];
 	private int _selected = -1;
@@ -58,7 +61,7 @@ public sealed class ProfileView : ScrollPage
 
 				Color? tint = null;
 
-				if (profile.ImageUrl is { } avatarUrl && await Images.GetBytesAsync(avatarUrl) is { } avatarBytes) tint = Renders.ExtractSeedColor(avatarBytes);
+				if (profile.ImageUrl is { } avatarUrl && await Images.GetPathAsync(avatarUrl) is { } avatarPath) tint = Renders.ExtractSeedColor(avatarPath);
 
 				TrackItem[] tracks = [.. top.Tracks.Select((track, index) => PageKit.Item(track, index + 1))];
 
@@ -67,6 +70,9 @@ public sealed class ProfileView : ScrollPage
 
 					_tint = tint;
 					_profile = profile;
+					_playlistCount = $"{profile.PublicPlaylistCount.ToString("N0", CultureInfo.InvariantCulture)} Public Playlists";
+					_followerCount = $"{profile.FollowerCount.ToString("N0", CultureInfo.InvariantCulture)} Followers";
+					_followingCount = $"{profile.FollowingCount.ToString("N0", CultureInfo.InvariantCulture)} Following";
 					_topArtists = top.Artists;
 					_topTracks = tracks;
 					_status = null;
@@ -110,7 +116,7 @@ public sealed class ProfileView : ScrollPage
 
 		if (_topTracks.Length > 0) {
 			y = _kit.Title(painter, "Top tracks this month", "Only visible to you", y);
-			y = _kit.Tracks(_topTracks, y, PlayTrack, index => index == _selected, index => {
+			y = _kit.Tracks(_topTracks, y, PlayTrack, _selected, index => {
 				_selected = index;
 				Refresh();
 			}, albumAt: 0.55f) + (24f * scale);
@@ -128,12 +134,7 @@ public sealed class ProfileView : ScrollPage
 		float height = BannerHeight * scale;
 		Color tint = _tint ?? Theme.Accent;
 
-		string? image = profile.ImageUrl;
-		float wide = Wide;
-		painter.Custom((target, ox, oy) => {
-			if (!_header.Draw(target, image, ox, oy + top, wide, height)) target.FillRectangle(ox, oy + top, wide, height, tint.WithAlpha(0.45f));
-		});
-
+		painter.Header(_header, profile.ImageUrl, 0f, top, Wide, height, tint.WithAlpha(0.45f));
 		painter.FillRectangle(0f, top + height, Wide, 232f * scale, tint.WithAlpha(0.12f));
 
 		float avatar = AvatarSize * scale;
@@ -159,14 +160,13 @@ public sealed class ProfileView : ScrollPage
 		float line = 24f * scale;
 
 		if (profile.PublicPlaylistCount > 0) {
-			string playlists = $"{profile.PublicPlaylistCount.ToString("N0", CultureInfo.InvariantCulture)} Public Playlists";
-			painter.Text(meta, playlists, x, metaY, line, Theme.Foreground);
-			x = Dot(painter, meta, x + meta.Measure(playlists), metaY, line);
+			painter.Text(meta, _playlistCount, x, metaY, line, Theme.Foreground);
+			x = Dot(painter, meta, x + meta.Measure(_playlistCount), metaY, line);
 		}
 
-		x += _kit.Link($"{profile.FollowerCount.ToString("N0", CultureInfo.InvariantCulture)} Followers", () => ShowAll?.Invoke(ShelfRequest.Of("Followers", profile.Followers, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
+		x += _kit.Link(_followerCount, () => ShowAll?.Invoke(ShelfRequest.Of("Followers", profile.Followers, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
 		x = Dot(painter, meta, x, metaY, line);
-		_kit.Link($"{profile.FollowingCount.ToString("N0", CultureInfo.InvariantCulture)} Following", () => ShowAll?.Invoke(ShelfRequest.Of("Following", profile.Following, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
+		_kit.Link(_followingCount, () => ShowAll?.Invoke(ShelfRequest.Of("Following", profile.Following, static entity => entity.Subtitle)), x, metaY, line, strong: false, bright: true);
 
 		return top + height + (72f * scale);
 	}

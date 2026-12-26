@@ -7,7 +7,7 @@ namespace Tempo.Shell.Pages;
 
 public sealed class GenrePage : ScrollPage
 {
-	private const float HeaderHeight = 220f;
+	private const float BannerHeight = 220f;
 	private const float LinkHeight = 36f;
 
 	private readonly PageKit _kit;
@@ -112,14 +112,8 @@ public sealed class GenrePage : ScrollPage
 	}
 
 	private float PaintHeader(Canvas painter, BrowsePage page, float top, float scale) {
-		float height = HeaderHeight * scale;
-		float wide = Wide;
-		Color tint = page.Tint ?? Theme.Accent;
-		string? image = page.ImageUrl;
-
-		painter.Custom((target, ox, oy) => {
-			if (!_header.Draw(target, image, ox, oy + top, wide, height)) target.FillRectangle(ox, oy + top, wide, height, tint.WithAlpha(0.45f));
-		});
+		float height = BannerHeight * scale;
+		painter.Header(_header, page.ImageUrl, 0f, top, Wide, height, (page.Tint ?? Theme.Accent).WithAlpha(0.45f));
 
 		float bottom = top + height - (24f * scale);
 

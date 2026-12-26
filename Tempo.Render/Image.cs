@@ -55,22 +55,16 @@ public sealed class Image : IImage, IDisposable
 	public int SourceHeight { get; }
 
 	public static Image? Decode(RenderDevice device, string filePath) {
-		try {
-			using DecodedImage? decoded = Decode(File.ReadAllBytes(filePath), 0);
-			return decoded is null ? null : Create(device, decoded);
-		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-			return null;
-		}
+		using DecodedImage? decoded = Decode(filePath, 0);
+		return decoded is null ? null : Create(device, decoded);
 	}
 
-	public static DecodedImage? Decode(byte[] data, int maxSize) {
+	public static DecodedImage? Decode(string filePath, int maxSize) {
 		DecodedImage? decoded = null;
 
 		try {
 			using Vortice.WIC.IWICImagingFactory factory = new();
-			using Vortice.WIC.IWICStream stream = factory.CreateStream(data);
-			using Vortice.WIC.IWICBitmapDecoder decoder = factory.CreateDecoderFromStream(stream, Vortice.WIC.DecodeOptions.CacheOnLoad);
+			using Vortice.WIC.IWICBitmapDecoder decoder = factory.CreateDecoderFromFileName(filePath, FileAccess.Read, Vortice.WIC.DecodeOptions.CacheOnLoad);
 			using Vortice.WIC.IWICBitmapFrameDecode frame = decoder.GetFrame(0);
 			using Vortice.WIC.IWICFormatConverter converter = factory.CreateFormatConverter();
 

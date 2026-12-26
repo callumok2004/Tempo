@@ -33,6 +33,8 @@ public interface IContent
 	Task<string?> GetPlaylistAttributeAsync(string playlistUri, string key, CancellationToken cancellation);
 	Task<string[]> GetRootlistAsync(CancellationToken cancellation);
 	Task ChangeRootlistAsync(string[] playlistUris, bool add, CancellationToken cancellation);
+	Task<AccountAudio> GetAccountAudioAsync(string deviceId, CancellationToken cancellation);
+	Task WriteStreamingQualityAsync(string deviceId, int quality, CancellationToken cancellation);
 	Task WritePlaybackSettingsAsync(bool gapless, bool crossfade, int crossfadeMs, CancellationToken cancellation);
 	Task MovePlaylistAsync(string uri, string targetUri, bool after, CancellationToken cancellation);
 }

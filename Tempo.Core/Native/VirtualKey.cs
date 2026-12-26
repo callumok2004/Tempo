@@ -19,14 +19,20 @@ public static class VirtualKey
 	public const uint Down = 0x28;
 	public const uint Insert = 0x2D;
 	public const uint Delete = 0x2E;
+	public const uint Zero = 0x30;
 	public const uint A = 0x41;
 	public const uint C = 0x43;
 	public const uint V = 0x56;
 	public const uint Z = 0x5A;
+	public const uint NumpadZero = 0x60;
+	public const uint NumpadAdd = 0x6B;
+	public const uint NumpadSubtract = 0x6D;
 	public const uint F1 = 0x70;
 	public const uint F2 = 0x71;
 	public const uint F5 = 0x74;
 	public const uint F = 0x46;
 	public const uint X = 0x58;
 	public const uint Y = 0x59;
+	public const uint Plus = 0xBB;
+	public const uint Minus = 0xBD;
 }

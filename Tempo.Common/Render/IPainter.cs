@@ -46,6 +46,7 @@ public interface IPainter
 	void FillCircle(float centreX, float centreY, float radius, Color color);
 	void FillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, Color color);
 	void FillPolygon(ReadOnlySpan<System.Numerics.Vector2> points, Color color);
+	void FillPolygon(ReadOnlySpan<System.Numerics.Vector2> points, float top, float bottom, Color from, Color to);
 	void StrokePolyline(ReadOnlySpan<System.Numerics.Vector2> points, float thickness, Color color);
 
 	void DrawVerticalLine(float x, float top, float bottom, Color color);

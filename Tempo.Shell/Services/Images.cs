@@ -29,12 +29,11 @@ public static class Images
 	private const long DiskLimit = 512L << 20;
 	private const long DiskTarget = 384L << 20;
 
-	private static readonly Dictionary<string, Task<byte[]?>> Downloads = [];
+	private static readonly string DiskDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tempo", "images") + Path.DirectorySeparatorChar;
+	private static readonly Dictionary<string, Task<string?>> Downloads = [];
 	private static readonly List<(string Url, int Size, long Used)> Evicting = [];
 	private static int _pruned;
 	private static long _lastTrim;
-
-	private static string DiskDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tempo", "images");
 
 	public static IImage? Get(string? url, int size, Panel requester) {
 		if (string.IsNullOrEmpty(url)) return null;
@@ -57,11 +56,13 @@ public static class Images
 
 		if (!entry.Loading) {
 			entry.Loading = true;
-			_ = Task.Run(() => LoadAsync(url, key.Item2, entry));
+			Load(url, key.Item2, entry);
 		}
 
 		return null;
 	}
+
+	private static void Load(string url, int size, Entry entry) => _ = Task.Run(() => LoadAsync(url, size, entry));
 
 	public static void Draw(IPainter painter, string? url, float x, float y, float width, float height, float radius, Panel requester) {
 		IImage? image = Get(url, (int)MathF.Ceiling(MathF.Max(width, height)), requester);
@@ -91,59 +92,77 @@ public static class Images
 
 	private static int Bucket(int size) => size <= 64 ? 64 : size <= 160 ? 160 : size <= 320 ? 320 : size <= 640 ? 640 : size <= 960 ? 960 : size <= 1280 ? 1280 : 1600;
 
-	public static Task<byte[]?> GetBytesAsync(string url) {
+	public static ValueTask<string?> GetPathAsync(string url) {
 		if (Interlocked.Exchange(ref _pruned, 1) == 0) _ = Task.Run(PruneDisk);
 
-		lock (Downloads) {
-			if (Downloads.TryGetValue(url, out Task<byte[]?>? running)) return running;
+		string path = PathFor(url);
+		return IsCached(path) ? new ValueTask<string?>(path) : new ValueTask<string?>(Download(url, path));
+	}
 
-			return Downloads[url] = Task.Run(() => FetchAsync(url));
+	private static string PathFor(string url) {
+		int limit = Encoding.UTF8.GetMaxByteCount(url.Length);
+		Span<byte> utf8 = limit <= 1024 ? stackalloc byte[1024] : new byte[limit];
+		Span<byte> hash = stackalloc byte[SHA1.HashSizeInBytes];
+		Span<char> name = stackalloc char[SHA1.HashSizeInBytes * 2];
+		SHA1.HashData(utf8[..Encoding.UTF8.GetBytes(url, utf8)], hash);
+		Convert.TryToHexStringLower(hash, name, out _);
+		return string.Concat(DiskDirectory, name);
+	}
+
+	private static bool IsCached(string path) {
+		try {
+			FileInfo file = new(path);
+
+			if (!file.Exists || file.Length == 0) return false;
+
+			if (DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromDays(1)) file.LastWriteTimeUtc = DateTime.UtcNow;
+
+			return true;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+			return File.Exists(path);
 		}
 	}
 
-	private static async Task<byte[]?> FetchAsync(string url) {
-		try {
-			string path = Path.Combine(DiskDirectory, Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(url))));
+	private static Task<string?> Download(string url, string path) {
+		lock (Downloads) {
+			if (Downloads.TryGetValue(url, out Task<string?>? running)) return running;
 
-			if (await ReadDiskAsync(path) is { Length: > 0 } cached) return cached;
-
-			byte[] data = await Http.GetByteArrayAsync(url);
-			await WriteDiskAsync(path, data);
-			return data;
+			return Downloads[url] = Task.Run(() => DownloadAsync(url, path));
 		}
-		catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException or InvalidOperationException or UriFormatException or NotSupportedException) {
+	}
+
+	private static async Task<string?> DownloadAsync(string url, string path) {
+		string partial = $"{path}.{Environment.ProcessId}.tmp";
+
+		try {
+			Directory.CreateDirectory(DiskDirectory);
+			using CancellationTokenSource timeout = new(Http.Timeout);
+			using HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+			response.EnsureSuccessStatusCode();
+
+			await using (FileStream file = new(partial, FileMode.Create, FileAccess.Write, FileShare.None, 0, FileOptions.Asynchronous)) await response.Content.CopyToAsync(file, timeout.Token);
+
+			if (!IsCached(path)) File.Move(partial, path, overwrite: true);
+
+			return path;
+		}
+		catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or InvalidOperationException or UriFormatException or NotSupportedException) {
 			Log.Write($"Image {url} failed: {exception.Message}");
 			return null;
 		}
 		finally {
+			Discard(partial);
+
 			lock (Downloads) Downloads.Remove(url);
 		}
 	}
 
-	private static async Task<byte[]?> ReadDiskAsync(string path) {
+	private static void Discard(string partial) {
 		try {
-			if (!File.Exists(path)) return null;
-
-			byte[] data = await File.ReadAllBytesAsync(path);
-
-			if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(1)) File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
-
-			return data;
+			File.Delete(partial);
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-			return null;
-		}
-	}
-
-	private static async Task WriteDiskAsync(string path, byte[] data) {
-		try {
-			Directory.CreateDirectory(DiskDirectory);
-			string partial = path + ".tmp";
-			await File.WriteAllBytesAsync(partial, data);
-			File.Move(partial, path, overwrite: true);
-		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-			Log.Write($"Image cache write failed: {exception.Message}");
 		}
 	}
 
@@ -171,8 +190,8 @@ public static class Images
 	}
 
 	private static async Task LoadAsync(string url, int size, Entry entry) {
-		byte[]? data = await GetBytesAsync(url);
-		IDecodedImage? decoded = data is null ? null : Renders.DecodeImage(data, size);
+		string? path = await GetPathAsync(url);
+		IDecodedImage? decoded = path is null ? null : Renders.DecodeImage(path, size);
 
 		Host.Post(() => {
 			entry.Loading = false;

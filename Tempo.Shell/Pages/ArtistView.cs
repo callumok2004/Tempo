@@ -19,6 +19,8 @@ public sealed class ArtistView : ScrollPage
 	private ArtistPage? _artist;
 	private TrackItem[] _top = [];
 	private string _about = string.Empty;
+	private string _listeners = string.Empty;
+	private string _followers = string.Empty;
 	private readonly TextWrap _aboutLines = new();
 	private CancellationTokenSource? _load;
 	private string? _status;
@@ -65,6 +67,8 @@ public sealed class ArtistView : ScrollPage
 
 					_artist = artist;
 					_about = about;
+					_listeners = $"{artist.MonthlyListeners.ToString("N0", CultureInfo.InvariantCulture)} monthly listeners";
+					_followers = $"{artist.Followers.ToString("N0", CultureInfo.InvariantCulture)} followers";
 					_top = top;
 					_following = following;
 					_status = null;
@@ -164,7 +168,7 @@ public sealed class ArtistView : ScrollPage
 		ITextFont title = PageKit.TitleFont(painter, artist.Name, Wide - (_kit.Left * 2f), [96f, 72f, 56f, 44f, 32f]);
 		painter.Text(title, artist.Name, left, bottom - (36f * scale) - title.GetLineHeight(), title.GetLineHeight(), Theme.Foreground);
 
-		if (artist.MonthlyListeners > 0) painter.Text(painter.GetUi(15f), $"{artist.MonthlyListeners.ToString("N0", CultureInfo.InvariantCulture)} monthly listeners", left, bottom - (28f * scale), 24f * scale, Theme.Foreground);
+		if (artist.MonthlyListeners > 0) painter.Text(painter.GetUi(15f), _listeners, left, bottom - (28f * scale), 24f * scale, Theme.Foreground);
 
 		return top + height;
 	}
@@ -195,11 +199,10 @@ public sealed class ArtistView : ScrollPage
 
 		y = _kit.Title(painter, "Popular", null, y);
 
-		TrackItem[] shown = _top[..Math.Min(_top.Length, _expanded ? 10 : CollapsedTracks)];
-		y = _kit.Tracks(shown, y, PlayTrack, index => index == _selected, index => {
+		y = _kit.Tracks(_top, y, PlayTrack, _selected, index => {
 			_selected = index;
 			Refresh();
-		}, extraAt: 0.6f);
+		}, extraAt: 0.6f, count: _expanded ? 10 : CollapsedTracks);
 
 		if (_top.Length > CollapsedTracks) {
 			_kit.Link(_expanded ? "Show less" : "See more", () => {
@@ -261,13 +264,13 @@ public sealed class ArtistView : ScrollPage
 
 		float textY = y + (height * 0.6f) + (16f * scale);
 
-		if (artist.Followers > 0) painter.Text(painter.GetUi(15f, strong: true), $"{artist.Followers.ToString("N0", CultureInfo.InvariantCulture)} followers", left + (24f * scale), textY, 24f * scale, Theme.Foreground);
+		if (artist.Followers > 0) painter.Text(painter.GetUi(15f, strong: true), _followers, left + (24f * scale), textY, 24f * scale, Theme.Foreground);
 
 		if (_about.Length > 0) {
 			ITextFont body = painter.GetUi(14f);
 			float lineY = textY + (28f * scale);
 
-			foreach (string line in _aboutLines.Lines(body, _about, width - (48f * scale), 4)) {
+			foreach (ReadOnlyMemory<char> line in _aboutLines.Lines(body, _about, width - (48f * scale), 4)) {
 				painter.Text(body, line, left + (24f * scale), lineY, 22f * scale, Theme.DescriptionForeground);
 				lineY += 22f * scale;
 			}

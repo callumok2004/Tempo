@@ -333,6 +333,8 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_search.Repaint();
 		_shelf.Repaint();
 		_genre.Repaint();
+
+		if (_settings.Visible) _settings.Refresh();
 	}
 
 	public void SessionChanged() {

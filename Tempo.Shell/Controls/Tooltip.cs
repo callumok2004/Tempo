@@ -7,10 +7,13 @@ namespace Tempo.Shell.Controls;
 public sealed class Tooltip : Panel
 {
 	private const int DelayMs = 500;
+	private const float MaxWidth = 320f;
+	private const float LineHeight = 20f;
 
 	private static readonly Tooltip Shared = new();
 	private static readonly Timer Delay = new(_ => Host.Post(Shared.Reveal));
 
+	private readonly TextWrap _wrap = new();
 	private Panel? _anchor;
 	private string _text = string.Empty;
 
@@ -40,8 +43,13 @@ public sealed class Tooltip : Panel
 
 		float scale = Scale;
 		ITextFont font = fonts.GetUi(13f, strong: true);
-		float width = font.Measure(_text) + (16f * scale);
-		float height = 28f * scale;
+		ReadOnlySpan<ReadOnlyMemory<char>> lines = _wrap.Lines(font, _text, MaxWidth * scale, 6);
+		float width = 0f;
+
+		foreach (ReadOnlyMemory<char> line in lines) width = MathF.Max(width, font.Measure(line.Span));
+
+		width += 16f * scale;
+		float height = ((lines.Length * LineHeight) + 8f) * scale;
 		(float x, float y) = anchor.GetAbsPos();
 		float left = MathF.Max(8f * scale, x + ((anchor.Wide - width) / 2f));
 		float top = y - height - (8f * scale);
@@ -60,6 +68,9 @@ public sealed class Tooltip : Panel
 	public override void Paint(IPainter painter) {
 		float scale = Scale;
 		painter.FillRoundedRectangle(ScreenX, ScreenY, Wide, Tall, 4f * scale, Theme.MenuBackground);
-		Draw.Text(painter, painter.GetUi(13f, strong: true), _text, ScreenX + (8f * scale), ScreenY, Tall, Theme.Foreground);
+		ITextFont font = painter.GetUi(13f, strong: true);
+		ReadOnlySpan<ReadOnlyMemory<char>> lines = _wrap.Lines(font, _text, MaxWidth * scale, 6);
+
+		for (int i = 0; i < lines.Length; i++) Draw.Text(painter, font, lines[i].Span, ScreenX + (8f * scale), ScreenY + ((4f + (i * LineHeight)) * scale), LineHeight * scale, Theme.Foreground);
 	}
 }

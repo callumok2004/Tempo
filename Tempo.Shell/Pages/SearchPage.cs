@@ -148,7 +148,7 @@ public sealed class SearchPage : ScrollPage
 
 		if (_songs.Length > 0) {
 			Section(painter, "Songs", songsX, y);
-			_kit.Tracks(_songs[..Math.Min(4, _songs.Length)], y + (PageKit.SectionTitle * scale), PlaySong, index => index == _selected, SelectSong, left: songsX, width: songsWidth, numbers: false);
+			_kit.Tracks(_songs, y + (PageKit.SectionTitle * scale), PlaySong, _selected, SelectSong, left: songsX, width: songsWidth, count: 4, numbers: false);
 		}
 
 		y += (PageKit.SectionTitle + 236f) * scale;
@@ -159,7 +159,7 @@ public sealed class SearchPage : ScrollPage
 	}
 
 	private float PaintSingle(Canvas painter, Entity[] items, float y) {
-		if (items.Length > 0 && items[0].Kind == EntityKind.Track) return _kit.Tracks(_songs, y, PlaySong, index => index == _selected, SelectSong, numbers: false);
+		if (items.Length > 0 && items[0].Kind == EntityKind.Track) return _kit.Tracks(_songs, y, PlaySong, _selected, SelectSong, numbers: false);
 
 		return _kit.Grid(items, y, items.Length);
 	}

@@ -323,19 +323,89 @@ public sealed class ContentService : IContent, IDisposable
 		throw new HttpRequestException($"Spotify rejected the library change (HTTP {(int)response.StatusCode}).");
 	}
 
+	private const string PlaybackSettings = $"{SpClient}/playback-settings/spotify.playbacksettings.PlaybackSettingsService";
+	private const ulong HighestLosslessTier = 6;
+	private const int QualitySetting = 1;
+	private const int GaplessSetting = 9;
+	private const int CrossfadeSetting = 10;
+	private const int CrossfadeDurationSetting = 11;
+
+	public async Task<AccountAudio> GetAccountAudioAsync(string deviceId, CancellationToken cancellation) {
+		ProtoWriter request = new ProtoWriter()
+			.Message(1, new ProtoWriter().Message(1, new ProtoWriter().String(1, deviceId)).Message(2, new ProtoWriter().Varint(1, HighestLosslessTier)))
+			.Varint(4, QualitySetting)
+			.Varint(4, GaplessSetting)
+			.Varint(4, CrossfadeSetting)
+			.Varint(4, CrossfadeDurationSetting);
+
+		return ParseAccountAudio(await SendAsync(HttpMethod.Post, $"{PlaybackSettings}/GetSettings", request.Written.ToArray(), cancellation));
+	}
+
+	private static AccountAudio ParseAccountAudio(ReadOnlySpan<byte> response) {
+		AccountAudio audio = new(null, null, null, null);
+		ProtoReader reader = new(response);
+
+		while (reader.Next()) {
+			if (reader.Field == 3) audio = ReadSetting(audio, reader.Message);
+			else if (reader.Field == 1) {
+				ProtoReader device = reader.Message;
+
+				while (device.Find(2)) audio = ReadSetting(audio, device.Message);
+			}
+		}
+
+		return audio;
+	}
+
+	private static AccountAudio ReadSetting(AccountAudio audio, ProtoReader field) {
+		int id = 0;
+		int value = 0;
+		bool saved = false;
+
+		while (field.Next()) {
+			switch (field.Field) {
+				case 1:
+					id = (int)field.Varint;
+					break;
+				case 2:
+					ProtoReader content = field.Message;
+
+					while (content.Next()) {
+						if (content.Field is 2 or 3) value = (int)content.Varint;
+					}
+
+					break;
+				case 3:
+					saved = field.Varint != 0;
+					break;
+			}
+		}
+
+		return id switch {
+			QualitySetting when saved => audio with { Quality = Math.Clamp(value, 0, AudioSettings.Lossless) },
+			GaplessSetting => audio with { Gapless = value != 0 },
+			CrossfadeSetting => audio with { Crossfade = value != 0 },
+			CrossfadeDurationSetting => audio with { CrossfadeMs = value },
+			_ => audio,
+		};
+	}
+
+	public async Task WriteStreamingQualityAsync(string deviceId, int quality, CancellationToken cancellation) {
+		ulong tier = quality == AudioSettings.Lossless ? HighestLosslessTier : (ulong)quality;
+		ProtoWriter request = new ProtoWriter()
+			.Message(1, new ProtoWriter().String(1, deviceId))
+			.Message(2, new ProtoWriter().Varint(1, QualitySetting).Message(2, new ProtoWriter().Varint(3, tier)));
+
+		await SendAsync(HttpMethod.Post, $"{PlaybackSettings}/WriteDeviceValue", request.Written.ToArray(), cancellation);
+	}
+
 	public async Task WritePlaybackSettingsAsync(bool gapless, bool crossfade, int crossfadeMs, CancellationToken cancellation) {
 		ProtoWriter request = new ProtoWriter()
-			.Message(1, new ProtoWriter().Varint(1, 9).Message(2, new ProtoWriter().Varint(2, gapless ? 1ul : 0ul)))
-			.Message(1, new ProtoWriter().Varint(1, 10).Message(2, new ProtoWriter().Varint(2, crossfade ? 1ul : 0ul)))
-			.Message(1, new ProtoWriter().Varint(1, 11).Message(2, new ProtoWriter().Varint(3, (ulong)crossfadeMs)));
+			.Message(1, new ProtoWriter().Varint(1, GaplessSetting).Message(2, new ProtoWriter().Varint(2, gapless ? 1ul : 0ul)))
+			.Message(1, new ProtoWriter().Varint(1, CrossfadeSetting).Message(2, new ProtoWriter().Varint(2, crossfade ? 1ul : 0ul)))
+			.Message(1, new ProtoWriter().Varint(1, CrossfadeDurationSetting).Message(2, new ProtoWriter().Varint(3, (ulong)crossfadeMs)));
 
-		try {
-			await SendAsync(HttpMethod.Post, $"{SpClient}/playback-settings/spotify.playbacksettings.PlaybackSettingsService/WriteUserSettingValue", request.Written.ToArray(), cancellation);
-		}
-		catch (HttpRequestException exception) {
-			Log.Write($"Playback settings write failed: {exception.Message}");
-			throw;
-		}
+		await SendAsync(HttpMethod.Post, $"{PlaybackSettings}/WriteUserSettingValue", request.Written.ToArray(), cancellation);
 	}
 
 	private static void PlaylistItem(Utf8JsonWriter json, string uri) {

@@ -68,26 +68,26 @@ public static class Backdrop
 			0f, 0f, 0f, 0f);
 	}
 
-	public static Color? ExtractSeed(byte[] data) {
+	public static unsafe Color? ExtractSeed(string filePath) {
 		try {
 			using Vortice.WIC.IWICImagingFactory factory = new();
-			using Vortice.WIC.IWICStream stream = factory.CreateStream(data);
-			using Vortice.WIC.IWICBitmapDecoder decoder = factory.CreateDecoderFromStream(stream, Vortice.WIC.DecodeOptions.CacheOnLoad);
+			using Vortice.WIC.IWICBitmapDecoder decoder = factory.CreateDecoderFromFileName(filePath, FileAccess.Read, Vortice.WIC.DecodeOptions.CacheOnLoad);
 			using Vortice.WIC.IWICBitmapFrameDecode frame = decoder.GetFrame(0);
 			using Vortice.WIC.IWICBitmapScaler scaler = factory.CreateBitmapScaler();
 			scaler.Initialize(frame, 32, 32, Vortice.WIC.BitmapInterpolationMode.Fant);
 			using Vortice.WIC.IWICFormatConverter converter = factory.CreateFormatConverter();
 			converter.Initialize(scaler, Vortice.WIC.PixelFormat.Format32bppBGRA, Vortice.WIC.BitmapDitherType.None, null, 0d, Vortice.WIC.BitmapPaletteType.Custom);
 
-			byte[] pixels = new byte[32 * 32 * 4];
-			converter.CopyPixels(32 * 4, pixels);
+			const int Size = 32 * 32 * 4;
+			byte* pixels = stackalloc byte[Size];
+			converter.CopyPixels(32u * 4u, (uint)Size, (nint)pixels);
 
 			Span<float> weights = stackalloc float[36];
 			Span<Vector3> sums = stackalloc Vector3[36];
 			weights.Clear();
 			sums.Clear();
 
-			for (int i = 0; i < pixels.Length; i += 4) {
+			for (int i = 0; i < Size; i += 4) {
 				Color color = Color.FromBytes(pixels[i + 2], pixels[i + 1], pixels[i]);
 				Palette.Oklch lch = Palette.ToOklch(color);
 
@@ -110,7 +110,7 @@ public static class Backdrop
 			Vector3 average = sums[best] / weights[best];
 			return new Color(average.X, average.Y, average.Z);
 		}
-		catch (Exception exception) when (exception is SharpGen.Runtime.SharpGenException or System.Runtime.InteropServices.COMException) {
+		catch (Exception exception) when (exception is SharpGen.Runtime.SharpGenException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) {
 			return null;
 		}
 	}

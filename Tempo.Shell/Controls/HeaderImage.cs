@@ -41,6 +41,11 @@ public sealed class HeaderImage
 		(_nextWidth, _nextHeight) = (_width, _height);
 	}
 
+	private void Request(string url, int width, int height) {
+		_pending = true;
+		Host.Post(() => Build(url, width, height));
+	}
+
 	private void Build(string url, int width, int height) {
 		_pending = false;
 
@@ -65,10 +70,7 @@ public sealed class HeaderImage
 		int h = Math.Max(1, (int)height);
 
 		if (url != _url) {
-			if (!_pending && Images.Get(url, 640, _owner) is not null) {
-				_pending = true;
-				Host.Post(() => Build(url, w, h));
-			}
+			if (!_pending && Images.Get(url, 640, _owner) is not null) Request(url, w, h);
 		}
 		else if (w != _nextWidth || h != _nextHeight) {
 			(_nextWidth, _nextHeight) = (w, h);

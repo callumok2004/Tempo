@@ -44,7 +44,7 @@ public sealed class RenderSystem : IRenderSystem
 
 	public IPainter GetPainter() => _painter ?? throw new InvalidOperationException("Render system is not initialised.");
 
-	public IDecodedImage? DecodeImage(byte[] data, int maxSize) => Image.Decode(data, maxSize);
+	public IDecodedImage? DecodeImage(string filePath, int maxSize) => Image.Decode(filePath, maxSize);
 
 	public IImage? CreateImage(IDecodedImage decoded) => _device is null || _device.IsLost() ? null : Image.Create(_device, (DecodedImage)decoded);
 
@@ -52,7 +52,7 @@ public sealed class RenderSystem : IRenderSystem
 
 	public IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation) => _device is null || _device.IsLost() ? null : Backdrop.Create(_device, (Image)cover, width, height, blur, brightness, saturation);
 
-	public Color? ExtractSeedColor(byte[] data) => Backdrop.ExtractSeed(data);
+	public Color? ExtractSeedColor(string filePath) => Backdrop.ExtractSeed(filePath);
 
 	public IVectorIcon? LoadIcon(string name) {
 		if (_icons.TryGetValue(name, out VectorIcon? icon)) return icon;

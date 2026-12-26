@@ -89,7 +89,7 @@ public sealed class AccountButton : Panel
 		}
 
 		string name = _profile?.Name ?? Session.GetUsername() ?? "?";
-		string initial = name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?";
+		ReadOnlySpan<char> initial = [name.Length > 0 ? char.ToUpperInvariant(name[0]) : '?'];
 		painter.FillCircle(centreX, centreY, inner / 2f, Theme.Accent);
 		ITextFont font = painter.GetUi(14f, strong: true);
 		Draw.Text(painter, font, initial, centreX - (font.Measure(initial) / 2f), ScreenY, Tall, Theme.WindowBackground);

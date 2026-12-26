@@ -22,6 +22,7 @@ public sealed class RightSidebar : ScrollPage
 
 	private Mode _mode;
 	private NowPlayingInfo? _info;
+	private string _listeners = string.Empty;
 	private string? _infoFor;
 	private CancellationTokenSource? _load;
 	private int _selected = -1;
@@ -35,9 +36,26 @@ public sealed class RightSidebar : ScrollPage
 	private readonly List<(string Uid, float Top, float Bottom)> _slots = [];
 	private int _drop = -1;
 	private bool _dropAfter;
+	private readonly Action<TrackRow, float> _dragMoved;
+	private readonly Action<string> _dropped;
+	private readonly Action _showQueue;
+	private readonly Action _showRecent;
+	private TrackInfo[]? _recentFor;
+	private TrackItem[] _recent = [];
+	private TrackInfo? _currentFor;
+	private TrackItem[] _current = [];
+	private QueueItem[]? _queueFor;
+	private QueueItem[] _queued = [];
+	private QueueItem[] _next = [];
+	private TrackItem[] _queuedRows = [];
+	private TrackItem[] _nextRows = [];
 
 	public RightSidebar() {
 		_mode = Enum.TryParse(Layout.GetText("right.mode"), out Mode mode) ? mode : Mode.NowPlaying;
+		_dragMoved = (_, screenY) => DragMoved(screenY);
+		_dropped = Drop;
+		_showQueue = () => SetMode(Mode.Queue);
+		_showRecent = () => SetMode(Mode.Recent);
 		_kit = new PageKit(this, static entity => Navigator.Open?.Invoke(entity.Uri));
 		_tabs = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 16f, Underline = false });
 		_headers = new ControlPool<LinkButton>(this, static () => new LinkButton { FontSize = 14f, Underline = false });
@@ -120,6 +138,7 @@ public sealed class RightSidebar : ScrollPage
 					if (load.IsCancellationRequested) return;
 
 					_info = info;
+					_listeners = $"{info.MonthlyListeners.ToString("N0", CultureInfo.InvariantCulture)} monthly listeners";
 					Refresh();
 				});
 			}
@@ -166,7 +185,7 @@ public sealed class RightSidebar : ScrollPage
 		float textX = (Padding * scale);
 		painter.PushClip(textX, y, Wide - (Padding * 2f * scale), art);
 		painter.Text(painter.GetUi(24f, strong: true), track.Name, textX, y + art - (72f * scale), 34f * scale, Theme.Foreground);
-		painter.Text(painter.GetUi(14f), string.Join(", ", track.Artists), textX, y + art - (40f * scale), 22f * scale, Theme.DescriptionForeground);
+		painter.Text(painter.GetUi(14f), Current(track)[0].Artists, textX, y + art - (40f * scale), 22f * scale, Theme.DescriptionForeground);
 		painter.PopClip();
 
 		y += art + (12f * scale);
@@ -212,9 +231,9 @@ public sealed class RightSidebar : ScrollPage
 		float left = (24f * scale);
 		float textWidth = Wide - (48f * scale);
 		ITextFont body = painter.GetUi(13f);
-		List<string> lines = _biography.Lines(body, info.Biography, textWidth, 4);
+		ReadOnlySpan<ReadOnlyMemory<char>> lines = _biography.Lines(body, info.Biography, textWidth, 4);
 		float avatar = 72f * scale;
-		float height = (56f * scale) + avatar + (72f * scale) + (lines.Count * 20f * scale) + (12f * scale);
+		float height = (56f * scale) + avatar + (72f * scale) + (lines.Length * 20f * scale) + (12f * scale);
 
 		Card(painter, y, height);
 		painter.Text(painter.GetUi(16f, strong: true), "About the artist", left, y + (12f * scale), 32f * scale, Theme.Foreground);
@@ -226,11 +245,11 @@ public sealed class RightSidebar : ScrollPage
 		painter.Text(painter.GetUi(16f, strong: true), info.ArtistName, left, row, 24f * scale, Theme.Foreground);
 		row += 26f * scale;
 
-		if (info.MonthlyListeners > 0) painter.Text(painter.GetUi(14f), $"{info.MonthlyListeners.ToString("N0", CultureInfo.InvariantCulture)} monthly listeners", left, row, 22f * scale, Theme.DescriptionForeground);
+		if (info.MonthlyListeners > 0) painter.Text(painter.GetUi(14f), _listeners, left, row, 22f * scale, Theme.DescriptionForeground);
 
 		row += 30f * scale;
 
-		foreach (string line in lines) {
+		foreach (ReadOnlyMemory<char> line in lines) {
 			painter.Text(body, line, left, row, 20f * scale, Theme.DescriptionForeground);
 			row += 20f * scale;
 		}
@@ -247,10 +266,9 @@ public sealed class RightSidebar : ScrollPage
 		foreach ((string name, Mode mode) in (ReadOnlySpan<(string, Mode)>)[("Queue", Mode.Queue), ("Recently played", Mode.Recent)]) {
 			bool selected = _mode == mode;
 			LinkButton tab = _tabs.Take();
-			Mode target = mode;
 			tab.SetText(name);
 			tab.Foreground = selected ? Theme.Foreground : Theme.DescriptionForeground;
-			tab.Action = () => SetMode(target);
+			tab.Action = mode == Mode.Queue ? _showQueue : _showRecent;
 			float width = tab.Place(x, y, tabHeight);
 
 			if (selected) painter.FillRectangle(x, y + (38f * scale), width, 2f * scale, Theme.Accent);
@@ -270,7 +288,12 @@ public sealed class RightSidebar : ScrollPage
 
 			if (previous.Length == 0) painter.Text(painter.GetUi(13f), "Nothing played yet.", left, y, 24f * scale, Theme.DescriptionForeground);
 
-			return Rows(previous, y, left, width2, 0);
+			if (_recentFor != previous) {
+				_recentFor = previous;
+				_recent = Array.ConvertAll(previous, static track => Item(track));
+			}
+
+			return Rows(_recent, y, left, width2, 0);
 		}
 
 		if (Player.IsDj() && Player.GetContextDescription() is { } station) {
@@ -280,12 +303,21 @@ public sealed class RightSidebar : ScrollPage
 
 		if (Player.GetTrack() is { } current) {
 			painter.Text(painter.GetUi(16f, strong: true), "Now playing", left, y, 32f * scale, Theme.Foreground);
-			y = Rows([current], y + (36f * scale), left, width2, -1) + (16f * scale);
+			y = Rows(Current(current), y + (36f * scale), left, width2, -1) + (16f * scale);
 		}
 
 		QueueItem[] all = Player.GetQueue();
-		QueueItem[] queued = Array.FindAll(all, static item => item.Source == QueueSource.Queue);
-		QueueItem[] next = Array.FindAll(all, static item => item.Source != QueueSource.Queue);
+
+		if (_queueFor != all) {
+			_queueFor = all;
+			_queued = Array.FindAll(all, static item => item.Source == QueueSource.Queue);
+			_next = Array.FindAll(all, static item => item.Source != QueueSource.Queue);
+			_queuedRows = Array.ConvertAll(_queued, static item => Item(item.Track));
+			_nextRows = Array.ConvertAll(_next, static item => Item(item.Track));
+		}
+
+		QueueItem[] queued = _queued;
+		QueueItem[] next = _next;
 		ITextFont heading = painter.GetUi(16f, strong: true);
 
 		if (queued.Length > 0) {
@@ -296,7 +328,7 @@ public sealed class RightSidebar : ScrollPage
 			clear.Action = static () => ConfirmDialog.Show("Clear queue?", "You can't undo this.", "Clear", static () => Player.ClearQueue());
 			float clearWidth = clear.Measure();
 			clear.Place(left + width2 - clearWidth, y, 32f * scale);
-			y = Rows([.. queued.Select(static item => item.Track)], y + (36f * scale), left, width2, 0, queued) + (16f * scale);
+			y = Rows(_queuedRows, y + (36f * scale), left, width2, 0, queued) + (16f * scale);
 		}
 
 		if (next.Length > 0) {
@@ -314,7 +346,7 @@ public sealed class RightSidebar : ScrollPage
 			}
 			else painter.Text(heading, "Next up", left, y, 32f * scale, Theme.Foreground);
 
-			y = Rows([.. next.Select(static item => item.Track)], y + (36f * scale), left, width2, queued.Length, next);
+			y = Rows(_nextRows, y + (36f * scale), left, width2, queued.Length, next);
 		}
 
 		return y;
@@ -325,8 +357,25 @@ public sealed class RightSidebar : ScrollPage
 		else Playback.Toggle(uri);
 	}
 
-	private float Rows(TrackInfo[] tracks, float y, float left, float width, int offset, QueueItem[]? queue = null) {
-		TrackItem[] items = [.. tracks.Select(static (track, index) => new TrackItem(track.Uri, track.Name, track.CoverUrl, track.Artists, track.ArtistUris, string.Join(", ", track.Artists), null, track.AlbumUri, null, track.Duration, true, false, index + 1))];
+	private static TrackItem Item(TrackInfo track) => new(track.Uri, track.Name, track.CoverUrl, track.Artists, track.ArtistUris, string.Join(", ", track.Artists), null, track.AlbumUri, null, track.Duration, true, false, 0);
+
+	private TrackItem[] Current(TrackInfo track) {
+		if (ReferenceEquals(track, _currentFor)) return _current;
+
+		_currentFor = track;
+		return _current = [Item(track)];
+	}
+
+	private static JamMember? MemberOf(JamMember[] members, string? user) {
+		if (user is null) return null;
+
+		foreach (JamMember member in members)
+			if (member.Username == user) return member;
+
+		return null;
+	}
+
+	private float Rows(TrackItem[] items, float y, float left, float width, int offset, QueueItem[]? queue = null) {
 		JamMember[] members = queue is null ? [] : Connect.Jam.Session?.Members ?? [];
 
 		if (queue is not null) {
@@ -335,7 +384,7 @@ public sealed class RightSidebar : ScrollPage
 			for (int i = 0; i < queue.Length; i++) _slots.Add((queue[i].Uid, y + (i * row) + Scroll, y + ((i + 1) * row) + Scroll));
 		}
 
-		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]), index => offset >= 0 && index + offset == _selected, index => {
+		return _kit.Tracks(items, y, index => Activate(items[index].Uri, queue is null ? null : queue[index]), offset >= 0 ? _selected - offset : -1, index => {
 			_selected = index + offset;
 			Refresh();
 		}, left: left, width: width, numbers: false, durations: false, configure: queue is null ? null : (index, row) => {
@@ -343,10 +392,11 @@ public sealed class RightSidebar : ScrollPage
 
 			if (item.Uid.Length == 0) return;
 
-			row.QueuedBy = item.QueuedBy is { } user ? Array.Find(members, member => member.Username == user) : null;
-			row.Remove = _ => Player.RemoveFromQueue(item.Uid);
-			row.DragMoved = (_, screenY) => DragMoved(screenY);
-			row.Dropped = _ => Drop(item.Uid);
+			row.Uid = item.Uid;
+			row.QueuedBy = MemberOf(members, item.QueuedBy);
+			row.Remove = static uid => Player.RemoveFromQueue(uid);
+			row.DragMoved = _dragMoved;
+			row.Dropped = _dropped;
 		});
 	}
 

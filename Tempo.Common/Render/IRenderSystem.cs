@@ -14,10 +14,10 @@ public interface IRenderSystem
 
 	IVectorIcon? LoadIcon(string name);
 
-	IDecodedImage? DecodeImage(byte[] data, int maxSize);
+	IDecodedImage? DecodeImage(string filePath, int maxSize);
 	IImage? CreateImage(IDecodedImage decoded);
 	void ReleaseImage(IImage image);
 
 	IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation);
-	Theming.Color? ExtractSeedColor(byte[] data);
+	Theming.Color? ExtractSeedColor(string filePath);
 }

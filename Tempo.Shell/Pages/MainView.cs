@@ -21,7 +21,16 @@ public sealed class MainView : ScrollPage
 
 	public Action<Entity>? Opened { get; set; }
 
-	public static string Format(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : $"{(int)time.TotalMinutes}:{time.Seconds:00}";
+	public static string Format(TimeSpan time) => new(Format(time, stackalloc char[16]));
+
+	public static ReadOnlySpan<char> Format(TimeSpan time, Span<char> buffer) {
+		int written;
+
+		if (time.TotalHours >= 1) time.TryFormat(buffer, out written, @"h\:mm\:ss");
+		else buffer.TryWrite($"{(int)time.TotalMinutes}:{time.Seconds:00}", out written);
+
+		return buffer[..written];
+	}
 
 	public void Reload() {
 		_stale = DateTime.UtcNow - _fetched >= TimeSpan.FromMinutes(5);

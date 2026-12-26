@@ -14,6 +14,8 @@ public sealed class NextSongCard : Panel
 	private const float Gap = 4f;
 
 	private bool _pressed;
+	private string[]? _artistsFor;
+	private string _artists = string.Empty;
 
 	public NextSongCard() => Cursor = CursorCode.Hand;
 
@@ -71,9 +73,14 @@ public sealed class NextSongCard : Panel
 		float line = 16f * scale;
 		float top = ScreenY + ((Tall - (line * 2f) - (Gap * scale)) / 2f);
 
+		if (_artistsFor != next.Artists) {
+			_artistsFor = next.Artists;
+			_artists = string.Join(", ", next.Artists);
+		}
+
 		painter.PushClip(textX, ScreenY, MathF.Max(0f, textWidth), Tall);
 		Draw.Text(painter, painter.GetUi(13f), next.Name, textX, top, line, Theme.Foreground);
-		Draw.Text(painter, painter.GetUi(11f), string.Join(", ", next.Artists), textX, top + line + (Gap * scale), line, Theme.DescriptionForeground);
+		Draw.Text(painter, painter.GetUi(11f), _artists, textX, top + line + (Gap * scale), line, Theme.DescriptionForeground);
 		painter.PopClip();
 	}
 }

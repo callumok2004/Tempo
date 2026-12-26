@@ -279,6 +279,10 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 	public void OnLibraryChanged(Action handler) => _libraryChanged += handler;
 
+	private Action? _playbackSettingsChanged;
+
+	public void OnPlaybackSettingsChanged(Action handler) => _playbackSettingsChanged += handler;
+
 	private void HandleMessage(ReadOnlySpan<byte> data) {
 		try {
 			Utf8JsonReader reader = new(data);
@@ -293,6 +297,7 @@ public sealed partial class ConnectState : IConnect, IDisposable
 
 			if (path.Contains("social-connect", StringComparison.Ordinal)) _ = RefreshJamAsync(_lifetime.Token);
 			else if (path.StartsWith("hm://playlist/v2/user/", StringComparison.Ordinal) && path.EndsWith("/rootlist", StringComparison.Ordinal)) _libraryChanged?.Invoke();
+			else if (path.Contains("playback-settings/user-settings-update", StringComparison.Ordinal) || path.Contains("playback-settings/device-settings-fields-update", StringComparison.Ordinal)) _playbackSettingsChanged?.Invoke();
 		}
 		catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException) {
 			Log.Write($"Connect: bad dealer message: {exception.Message}");

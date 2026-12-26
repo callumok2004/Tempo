@@ -39,7 +39,9 @@ public sealed class SelectBox : Panel
 
 	public Action<int>? Changed { get; set; }
 
-	public string Text => (uint)Selected < (uint)_options.Length ? _options[Selected] : string.Empty;
+	public string Text => (uint)Selected < (uint)_options.Length ? _options[Selected] : Placeholder;
+
+	public string Placeholder { get; init; } = string.Empty;
 
 	public void SetOptions(string[] options, int selected) {
 		_options = options;

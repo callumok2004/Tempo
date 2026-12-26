@@ -27,7 +27,9 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 			request.Headers.Add("app-platform", "WebPlayer");
 			request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
-			using HttpResponseMessage response = await _http.SendAsync(request, cancellation);
+			using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+			timeout.CancelAfter(_http.Timeout);
+			using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
 			if (attempt == 0 && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound) {
 				Tempo.Core.Log.Write($"Pathfinder {operation}: HTTP {(int)response.StatusCode}, refreshing query hashes");
@@ -37,12 +39,10 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 
 			response.EnsureSuccessStatusCode();
 
+			JsonDocument document = await ParseAsync(response, timeout.Token);
 			double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
 			if (elapsed > 1500) Tempo.Core.Log.Write($"Pathfinder {operation}: slow ({elapsed:F0} ms)");
-
-			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
-			JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
 
 			if (document.RootElement.TryGetProperty("errors", out JsonElement errors)) {
 				string text = errors.GetRawText();
@@ -50,6 +50,16 @@ public sealed class PathfinderClient(ISession session) : IDisposable
 			}
 
 			return document;
+		}
+	}
+
+	private static async Task<JsonDocument> ParseAsync(HttpResponseMessage response, CancellationToken cancellation) {
+		try {
+			await using Stream stream = await response.Content.ReadAsStreamAsync(cancellation);
+			return await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+		}
+		catch (IOException exception) {
+			throw new HttpRequestException(exception.Message, exception);
 		}
 	}
 

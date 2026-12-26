@@ -306,6 +306,10 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 
 		window.Events.DpiChanged += _ => Rescale();
 
+		settings.Changed += changed => {
+			if (changed.Contains("window.zoomLevel")) Rescale();
+		};
+
 		window.Events.Posted += () => {
 			for (int remaining = _work.Count; remaining > 0 && _work.TryDequeue(out Action? work); remaining--) {
 				try {
@@ -359,7 +363,6 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			if (ui.InternalMouseWheeled(delta, x, y) || !Win32.IsKeyDown(Win32.VkControl)) return;
 
 			settings.AdjustZoom(delta > 0 ? 0.2f : -0.2f);
-			Rescale();
 		};
 
 		window.Events.MouseHorizontalWheel += (delta, x, y) => ui.InternalMouseHorizontalWheeled(delta, x, y);
@@ -368,6 +371,22 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 		window.Events.MouseUp += (button, x, y) => ui.InternalMouseReleased(button, x, y);
 		window.Events.KeyDown += key => ui.InternalKeyCodePressed(key, Modifiers());
 		ui.KeyFallback = (key, modifiers) => {
+			if ((modifiers & ~KeyModifiers.Shift) == KeyModifiers.Control) {
+				switch (key) {
+					case VirtualKey.Plus or VirtualKey.NumpadAdd:
+						settings.StepZoom(1);
+						return true;
+
+					case VirtualKey.Minus or VirtualKey.NumpadSubtract:
+						settings.StepZoom(-1);
+						return true;
+
+					case VirtualKey.Zero or VirtualKey.NumpadZero:
+						settings.ResetZoom();
+						return true;
+				}
+			}
+
 			if (key != 0x20 || modifiers != 0 || ui.GetFocus() is not null) return false;
 
 			_mediaKey?.Invoke(0xB3);

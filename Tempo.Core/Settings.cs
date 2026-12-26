@@ -41,12 +41,20 @@ public sealed class Settings
 
 	public void ResetZoom() => SetZoom(0f);
 
+	public static readonly float[] ZoomFactors = [0.7f, 0.8f, 0.9f, 1f, 1.1f, 1.2f, 1.3f];
+
+	public float NearestZoomFactor => ZoomFactors.MinBy(factor => MathF.Abs(factor - ZoomFactor));
+
+	public void SetZoomFactor(float factor) => SetZoom(MathF.Round(MathF.Log(factor, ZoomStep), 2));
+
+	public void StepZoom(int direction) => SetZoomFactor(ZoomFactors[Math.Clamp(Array.IndexOf(ZoomFactors, NearestZoomFactor) + direction, 0, ZoomFactors.Length - 1)]);
+
 	private void SetZoom(float level) {
 		float clamped = Math.Clamp(level, MinZoomLevel, MaxZoomLevel);
 
 		if (clamped == ZoomLevel) return;
 
-		SetValue("window.zoomLevel", clamped == 0f ? null : MathF.Round(clamped, 2));
+		SetValue("window.zoomLevel", clamped == 0f ? null : Math.Round((double)clamped, 2));
 	}
 
 	public void Save() {

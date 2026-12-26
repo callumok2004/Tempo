@@ -344,6 +344,15 @@ public sealed class Painter : IPainter, IDisposable
 		_context.FillGeometry(geometry, _brush);
 	}
 
+	public void FillPolygon(ReadOnlySpan<Vector2> points, float top, float bottom, Color from, Color to) {
+		if (points.Length < 3) return;
+
+		using D2D.ID2D1GradientStopCollection stops = _context.CreateGradientStopCollection([new D2D.GradientStop(0f, new Vortice.Mathematics.Color4(from.R, from.G, from.B, from.A)), new D2D.GradientStop(1f, new Vortice.Mathematics.Color4(to.R, to.G, to.B, to.A))]);
+		using D2D.ID2D1LinearGradientBrush brush = _context.CreateLinearGradientBrush(new D2D.LinearGradientBrushProperties(new Vector2(0f, top), new Vector2(0f, bottom)), stops);
+		using D2D.ID2D1PathGeometry geometry = Figure(points, D2D.FigureBegin.Filled, D2D.FigureEnd.Closed);
+		_context.FillGeometry(geometry, brush);
+	}
+
 	public void StrokePolyline(ReadOnlySpan<Vector2> points, float thickness, Color color) {
 		if (points.Length < 2) return;
 
