@@ -9,7 +9,7 @@ internal static class Vocabulary
 	private const int ShortestGuess = 5;
 
 	private static readonly string[] Keys = ["shuffle", "repeat", "rewind", "forward", "volume", "lyrics", "resume", "previous", "unmute", "pause", "queue", "louder", "quieter", "follow", "crank", "skip", "remove", "playlist"];
-	private static readonly (string Misheard, string Meant)[] Misheard = [("cube", "queue"), ("cute", "queue"), ("wine", "rewind"), ("wind", "rewind"), ("art", "heart"), ("hard", "heart"), ("hart", "heart"), ("had", "heart"), ("heard", "heart"), ("pores", "pause"), ("pours", "pause"), ("moot", "mute"), ("newt", "mute"), ("route", "mute"), ("follower", "follow"), ("raw", "please"), ("unpaws", "unpause"), ("unposed", "unpause"), ("unpoles", "unpause"), ("unpose", "unpause"), ("posit", "pause"), ("value", "volume"), ("valium", "volume")];
+	private static readonly (string Misheard, string Meant)[] Misheard = [("cube", "queue"), ("cute", "queue"), ("wine", "rewind"), ("wind", "rewind"), ("art", "heart"), ("hard", "heart"), ("hart", "heart"), ("had", "heart"), ("heard", "heart"), ("pores", "pause"), ("pours", "pause"), ("moot", "mute"), ("newt", "mute"), ("route", "mute"), ("follower", "follow"), ("raw", "please"), ("unpaws", "unpause"), ("unposed", "unpause"), ("unpoles", "unpause"), ("unpose", "unpause"), ("posit", "pause"), ("value", "volume"), ("valium", "volume"), ("was", "what"), ("queu", "queue")];
 
 	private static readonly string[] Units = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 	private static readonly string[] Tens = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
@@ -51,7 +51,7 @@ internal static class Vocabulary
 		foreach ((Word word, string list) in (ReadOnlySpan<(Word, string)>)[
 			(Word.Filler, "hey hi hello ok okay yo oh ooh um uh er ah eh can could would will you ya your u i im ill id me my mine a an the just right then so well lets let us we were wanna want wants need gonna going of is are do does did be been being and at with for from in into as here there too really actually maybe got get gets have has had give gimme fancy bit fucking fucker fuck fuckin freaking bloody damn goddamn bitch bitches ass arse shitty motherfucker cunt dickhead dumb stupid stupidass legend instead already if when it's its s t re ve ll d m rather along how about kind some stand run page absolutely totally definitely honestly literally genuinely seriously quickly quick any should must think please pls dear"),
 			(Word.Polite, "please pls thanks thank cheers mate bro bruv dude fam ta"),
-			(Word.Play, "play plays played playing plate place lay clay hear listen blast spin"),
+			(Word.Play, "play plays played playing plate place pay lay clay hear listen blast spin"),
 			(Word.Put, "put stick chuck throw bang whack bung pop shove slap drop lob sling"),
 			(Word.On, "on"),
 			(Word.Off, "off disable disabled unshuffle"),

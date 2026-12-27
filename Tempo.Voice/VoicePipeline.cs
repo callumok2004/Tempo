@@ -24,6 +24,7 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 	private const int LongestCommand = 12000 * Millisecond;
 	private const int LongestSpeech = 20000 * Millisecond;
 	private const int UnloadAfter = 60000 * Millisecond;
+	private const int LongestAside = 6;
 	private const float QuietestSpeech = 0.0015f;
 	private const float SpeechOverNoise = 3f;
 	private const float FloorFall = 0.2f;
@@ -128,7 +129,7 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 		try {
 			_recognizer = Recognizer.Load();
 		}
-		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) {
+		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or InvalidOperationException) {
 			Core.Log.Write($"Voice: {exception.Message}");
 		}
 
@@ -158,6 +159,8 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 		if (!WakeWord.Find(text, out int start, out int end)) return;
 
 		bool woke = !Awake;
+
+		if (woke && text[..start].Count(' ') > LongestAside && CommandParser.Read(text, start, end, out _).Action == VoiceAction.None) return;
 
 		if (woke) {
 			Awake = true;

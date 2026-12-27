@@ -149,7 +149,7 @@ internal static class CommandParser
 		return phrase.Unknown > 0 && IsAskingFor(whole[..^phrase.Length]) ? Request(VoiceAction.Play, phrase) : default;
 	}
 
-	private static bool IsAskingFor(Phrase lead) => lead.Length > 1 && lead.At(lead.Length - 1) is "some" && lead.At(lead.Length - 2) is "gimme" or "me" or "get" or "want" or "need" or "fancy" or "have";
+	private static bool IsAskingFor(Phrase lead) => lead.Length > 1 && lead.At(lead.Length - 1) is "some" && lead.At(lead.Length - 2) is "please" or "gimme" or "me" or "get" or "want" or "need" or "fancy" or "have";
 
 	private static VoiceCommand ReadAdd(Phrase phrase) {
 		int to = phrase.LastIndexOf(Word.To);
@@ -299,11 +299,15 @@ internal static class CommandParser
 
 		if (phrase.HasText("unlike") || phrase.HasText("unsave") || phrase.HasText("unheart") || phrase.HasText("unfavourite") || phrase.HasText("unfavorite") || phrase.HasText("unliked") || phrase.HasText("unsaved") || phrase.Has(Word.Remove) && (IsLiked(phrase) || phrase.Has(Word.Save))) return new(VoiceAction.Unsave);
 
+		if (IsLiked(phrase) && phrase.Follows("to", "my") && !phrase.Has(Word.Open | Word.Play)) return new(VoiceAction.Save);
+
 		if (IsLiked(phrase) && phrase.Has(Word.Song) && !phrase.Has(Word.This | Word.Add)) return new(VoiceAction.PlayLiked);
 
 		if (phrase.Has(Word.What) && phrase.Has(Word.Next)) return new(VoiceAction.ShowQueue);
 
 		if (phrase.Follows("cant", "stand") || phrase.Has(Word.Bad) && phrase.Has(Noun) || phrase.Has(Word.Not) && phrase.Has(Word.Save | Word.Good) && phrase.Has(Noun)) return new(VoiceAction.Next);
+
+		if (phrase.HasText("pass") && phrase.Has(Word.Music)) return new(VoiceAction.Pause);
 
 		if (phrase.Has(Word.Next) && !phrase.Has(Word.Back) || phrase.Has(Word.Different) && phrase.Has(Noun) || phrase.Follows("move", "on") || phrase.Follows("not", "this") || phrase.Has(Word.Remove) && phrase.Has(Word.Off)) return new(VoiceAction.Next, Amount: phrase.Has(Word.Song) && number is > 1 and <= 20 ? number.Value : 1);
 
