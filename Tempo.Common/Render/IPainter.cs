@@ -24,6 +24,11 @@ public interface IAnimatedImage : IImage
 	void Advance();
 }
 
+public interface IShaderImage : IImage
+{
+	void Render(ReadOnlySpan<float> constants);
+}
+
 public interface IPainter
 {
 	PixelRect GetDamage();

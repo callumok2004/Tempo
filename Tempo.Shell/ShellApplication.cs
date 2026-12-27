@@ -12,6 +12,9 @@ public sealed class ShellApplication : ITempoApplication
 			HomeAssistant.Volume(Player.GetVolume());
 			Host.Post(root.PlayerChanged);
 		});
+		Voice.OnChanged(() => Host.Post(root.VoiceChanged));
+		Voice.OnCommand(command => Host.Post(() => root.Voiced(command)));
+		Host.Post(VoiceSettings.Apply);
 		Session.Start();
 		return Host.Run(root, root);
 	}

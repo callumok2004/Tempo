@@ -13,6 +13,7 @@
     <Project Path="Tempo.Player/Tempo.Player.csproj" />
     <Project Path="Tempo.Protocol/Tempo.Protocol.csproj" />
     <Project Path="Tempo.Shell/Tempo.Shell.csproj" />
+    <Project Path="Tempo.Voice/Tempo.Voice.csproj" />
   </Folder>
   <Folder Name="/4. Executables/">
     <Project Path="Tempo.Launcher/Tempo.Launcher.csproj" />

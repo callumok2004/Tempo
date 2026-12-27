@@ -9,6 +9,7 @@ using Tempo.Common;
 using Tempo.Common.Render;
 using Tempo.Common.Spotify;
 using Tempo.Common.UI;
+using Tempo.Common.Voice;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -29,6 +30,8 @@ public static class TempoDllMain
 	[Dependency] public static IContent Content { get; private set; } = null!;
 
 	[Dependency] public static IConnect Connect { get; private set; } = null!;
+
+	[Dependency] public static IVoice Voice { get; private set; } = null!;
 
 	public static void Link(IServiceCollection services) => services.AddSingleton<ITempoApplication, ShellApplication>();
 }

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Tempo.Voice</RootNamespace>
+		<VoiceDirectory>$(MSBuildThisFileDirectory)..\third-party\voice\</VoiceDirectory>
+		<VoiceModel>sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01</VoiceModel>
+		<VoiceModelHash>F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A</VoiceModelHash>
+		<VoiceSuffix>-epoch-12-avg-2-chunk-16-left-64.int8.onnx</VoiceSuffix>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\Tempo.Common\Tempo.Common.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" />
+	</ItemGroup>
+
+	<Target Name="AcquireVoiceModel" BeforeTargets="BeforeBuild" Condition="!Exists('$(VoiceDirectory)tokens.txt')">
+		<MakeDir Directories="$(VoiceDirectory)" />
+		<Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='Stop'; Write-Host 'Downloading the voice model...'; $archive=Join-Path $env:TEMP 'tempo-voice.tar.bz2'; Invoke-WebRequest -Uri 'https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$(VoiceModel).tar.bz2' -OutFile $archive; if ((Get-FileHash $archive).Hash -ne '$(VoiceModelHash)') { throw 'The voice model does not match its hash' }; &amp; (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $archive -C '$(VoiceDirectory).' --strip-components=1; if ($LASTEXITCODE -ne 0) { exit 1 }; Remove-Item $archive&quot;" />
+	</Target>
+
+	<ItemGroup>
+		<Content Include="$(VoiceDirectory)encoder$(VoiceSuffix)" CopyToOutputDirectory="PreserveNewest" Link="Voice\encoder.onnx" Visible="false" />
+		<Content Include="$(VoiceDirectory)decoder$(VoiceSuffix)" CopyToOutputDirectory="PreserveNewest" Link="Voice\decoder.onnx" Visible="false" />
+		<Content Include="$(VoiceDirectory)joiner$(VoiceSuffix)" CopyToOutputDirectory="PreserveNewest" Link="Voice\joiner.onnx" Visible="false" />
+		<Content Include="$(VoiceDirectory)tokens.txt" CopyToOutputDirectory="PreserveNewest" Link="Voice\tokens.txt" Visible="false" />
+	</ItemGroup>
+</Project>

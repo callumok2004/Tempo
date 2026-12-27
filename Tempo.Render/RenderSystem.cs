@@ -48,6 +48,8 @@ public sealed class RenderSystem : IRenderSystem
 
 	public IImage? CreateImage(IDecodedImage decoded) => _device is null || _device.IsLost() ? null : Image.Create(_device, (DecodedImage)decoded);
 
+	public IShaderImage? CreateShader(string name, int width, int height, int constants) => _device is null || _device.IsLost() ? null : ShaderImage.Create(_device, Path.Combine(AppContext.BaseDirectory, "Assets", "shaders", name), width, height, constants);
+
 	public void ReleaseImage(IImage image) => (image as IDisposable)?.Dispose();
 
 	public IImage? CreateBackdrop(IImage cover, int width, int height, float blur, float brightness, float saturation) => _device is null || _device.IsLost() ? null : Backdrop.Create(_device, (Image)cover, width, height, blur, brightness, saturation);

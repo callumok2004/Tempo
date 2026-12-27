@@ -119,6 +119,7 @@ public sealed class Painter : IPainter, IDisposable
 	private static D2D.ID2D1Bitmap? BitmapOf(IImage image) => image switch {
 		Image raster => raster.Bitmap,
 		AnimatedImage animated => animated.Bitmap,
+		ShaderImage shader => shader.Bitmap,
 		_ => null,
 	};
 

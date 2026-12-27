@@ -24,5 +24,6 @@
 		<ProjectReference Include="..\Tempo.Player\Tempo.Player.csproj" />
 		<ProjectReference Include="..\Tempo.Protocol\Tempo.Protocol.csproj" />
 		<ProjectReference Include="..\Tempo.Shell\Tempo.Shell.csproj" />
+		<ProjectReference Include="..\Tempo.Voice\Tempo.Voice.csproj" />
 	</ItemGroup>
 </Project>

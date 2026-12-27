@@ -83,6 +83,8 @@ public sealed class RightSidebar : ScrollPage
 
 	public bool ShowingQueue => _mode != Mode.NowPlaying;
 
+	public void ShowQueue() => SetMode(Mode.Queue);
+
 	public void ToggleQueue() {
 		SetMode(_mode == Mode.NowPlaying ? Mode.Queue : Mode.NowPlaying);
 	}

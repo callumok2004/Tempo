@@ -1,6 +1,7 @@
 using Tempo.Common.Render;
 using Tempo.Common.Spotify;
 using Tempo.Common.UI;
+using Tempo.Common.Voice;
 using Tempo.Core;
 using Tempo.Core.Native;
 using Tempo.Theming;
@@ -35,6 +36,9 @@ public sealed class SettingsPage : ScrollPage
 	private const string VolumeLevel = "Volume level - Adjust the volume for your environment. Loud may diminish audio quality. No effect on audio quality in Normal or Quiet.";
 	private const string Mono = "Mono audio - Makes the left and right speakers play the same audio";
 	private const string EqualizerTitle = "Equalizer";
+	private const string VoiceCommands = "Voice commands";
+	private const string VoiceMicrophone = "Microphone";
+	private const string DefaultMicrophone = "Windows default";
 	private const string CacheTitle = "Cache:";
 	private const string CacheDescription = "Temporary files that Tempo stores for a faster experience on slow networks";
 	private const string Webhook = "Send the track color and volume to a Home Assistant webhook";
@@ -77,6 +81,10 @@ public sealed class SettingsPage : ScrollPage
 	private EqualizerPreset[] _presets = [];
 	private EqualizerPreset[]? _listedCustom;
 	private bool _listedManual;
+
+	private readonly Switch _voice = new();
+	private readonly SelectBox _microphone = new(DefaultMicrophone) { FontSize = 14f };
+	private Microphone[] _microphones = [];
 
 	private readonly Switch _haEnabled = new();
 	private readonly TextEntry _haUrl = new() { Radius = Lucid.SmallRadius, FontSize = 14f, Placeholder = "Track webhook URL" };
@@ -134,6 +142,13 @@ public sealed class SettingsPage : ScrollPage
 		_deletePreset = new PillButton("Delete preset", DeletePreset) { Outline = true };
 		_resetEqualizer = new PillButton("Reset", static () => Apply(Current with { Equalizer = true, Gains = EqualizerPreset.All[0].Gains })) { Outline = true };
 
+		_voice.Changed = on => {
+			VoiceSettings.SetEnabled(on);
+			FindMicrophones();
+			Refresh();
+		};
+		_microphone.Changed = index => VoiceSettings.SetMicrophone(index == 0 ? null : _microphones[index - 1].Id);
+
 		_haEnabled.Changed = on => {
 			Settings.Current.SetValue("homeAssistant.enabled", on);
 			Refresh();
@@ -142,7 +157,7 @@ public sealed class SettingsPage : ScrollPage
 		_haWebhook.Submitted = _haWebhook.FocusLost = () => Store("homeAssistant.volumeWebhook", _haWebhook);
 		_clearCache = new PillButton("Clear cache", ClearCache) { Outline = true };
 
-		foreach (Panel child in (ReadOnlySpan<Panel>)[_search, _filter, _clearSearch, _login, _getKey, _key, _quality, _autoAdjust, _autoAdjustInfo, _zoom, _crossfade, _crossfadeSeconds, _gapless, _automix, _normalize, _level, _mono, _equalizer, _bands, _preset, _savePreset, _deletePreset, _resetEqualizer, _haEnabled, _haUrl, _haWebhook, _clearCache]) AddChild(child);
+		foreach (Panel child in (ReadOnlySpan<Panel>)[_search, _filter, _clearSearch, _login, _getKey, _key, _quality, _autoAdjust, _autoAdjustInfo, _zoom, _crossfade, _crossfadeSeconds, _gapless, _automix, _normalize, _level, _mono, _equalizer, _bands, _preset, _savePreset, _deletePreset, _resetEqualizer, _voice, _microphone, _haEnabled, _haUrl, _haWebhook, _clearCache]) AddChild(child);
 	}
 
 	protected override float WheelStep => 60f;
@@ -151,6 +166,7 @@ public sealed class SettingsPage : ScrollPage
 		if (!_measuring) _cacheSize = null;
 
 		Player.RefreshAudioSettings();
+		FindMicrophones();
 		Refresh();
 	}
 
@@ -235,6 +251,7 @@ public sealed class SettingsPage : ScrollPage
 		y = AudioQuality(audio, y);
 		y = ZoomLevel(y);
 		y = Playback(audio, y);
+		y = VoiceControl(y);
 		y = Storage(y);
 		y = HomeAssistant(y);
 
@@ -337,6 +354,39 @@ public sealed class SettingsPage : ScrollPage
 
 		y = Toggle(EqualizerTitle, _equalizer, audio.Equalizer, y);
 		return Equalizer(audio, y);
+	}
+
+	private void FindMicrophones() {
+		if (!VoiceSettings.Enabled) return;
+
+		_ = Task.Run(() => {
+			Microphone[] found = Voice.GetMicrophones();
+
+			Host.Post(() => {
+				_microphones = found;
+				_microphone.SetOptions([DefaultMicrophone, .. found.Select(static microphone => microphone.Name)], 1 + Array.FindIndex(found, static microphone => microphone.Id == VoiceSettings.Microphone));
+				Refresh();
+			});
+		});
+	}
+
+	private float VoiceControl(float y) {
+		if (!Section("Voice", ref y, VoiceCommands, VoiceMicrophone)) return y;
+
+		bool enabled = VoiceSettings.Enabled;
+
+		if (Shows(VoiceCommands)) y = Toggle(VoiceCommands, _voice, enabled, y);
+
+		if (!enabled || !Shows(VoiceMicrophone)) return y;
+
+		float start = y;
+		float inset = 6f * Scale;
+		y = Label(VoiceMicrophone, LabelWidth, y + inset) + inset;
+		Select(_microphone, start, y - start);
+
+		if (Voice.GetError() is { } error) y = Label(error, _width, y);
+
+		return y + (RowGap * Scale);
 	}
 
 	private void CrossfadeLength(AudioSettings audio, float y) {

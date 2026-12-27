@@ -115,6 +115,8 @@ public sealed class ShellRoot : Panel, IWindowChrome
 	private readonly Tempo.Core.Native.ProcessTree _processes = new();
 	private readonly ProcessExplorer _explorer;
 	private readonly Timer _sampler;
+	private readonly VoiceOverlay _voice = new();
+	private readonly VoiceActions _voiceActions;
 
 	public ShellRoot() {
 		_explorer = new ProcessExplorer(_processes);
@@ -167,6 +169,15 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 		AddChild(_right);
 		AddChild(_player);
+		AddChild(_voice);
+		_voiceActions = new VoiceActions(_voice.Report) {
+			OpenQueue = _right.ShowQueue,
+			OpenLyrics = () => Navigate(new Route(RouteKind.Lyrics, null)),
+			OpenHome = () => Navigate(new Route(RouteKind.Home, null)),
+			OpenSettings = () => Navigate(new Route(RouteKind.Settings, null)),
+			Search = query => Navigate(new Route(RouteKind.Search, query)),
+			Open = OpenEntity,
+		};
 
 		_dropdown = new SearchDropdown(_top.Search, query => Navigate(new Route(RouteKind.Search, query)), OpenEntity);
 		_library.Opened = item => {
@@ -177,6 +188,7 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		Renders.Restored += () => {
 			Images.Reset();
 			_look.Reset();
+			_voice.Reset();
 		};
 		Theme.Changed += Repaint;
 		_top.Search.FocusGained = _dropdown.Open;
@@ -337,6 +349,14 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		if (_settings.Visible) _settings.Refresh();
 	}
 
+	public void VoiceChanged() {
+		_voice.Refresh(Voice.GetState(), Voice.GetHeard());
+
+		if (_settings.Visible) _settings.Refresh();
+	}
+
+	public void Voiced(Tempo.Common.Voice.VoiceCommand command) => _voiceActions.Run(command);
+
 	public void SessionChanged() {
 		_top.Account.Load();
 		_library.SessionChanged();
@@ -386,6 +406,10 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_genre.SetBounds(mainLeft, contentTop, MathF.Max(0f, mainRight - mainLeft), height);
 
 		_right.SetBounds(Wide - gap - right, contentTop, showRight ? right : 0f, height);
+
+		float voiceWidth = MathF.Min(VoiceOverlay.Width * scale, Wide);
+		float voiceHeight = MathF.Min(VoiceOverlay.Height * scale, height);
+		_voice.SetBounds((Wide - voiceWidth) / 2f, contentBottom - voiceHeight, voiceWidth, voiceHeight);
 
 		float cardHeight = NextSongCard.Height * scale;
 		float cardWidth = MathF.Min(NextSongCard.MaxWidth * scale, _player.Wide);
