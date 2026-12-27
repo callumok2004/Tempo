@@ -7,7 +7,7 @@ namespace Tempo.Voice;
 public sealed class VoiceListener : IVoice, IDisposable
 {
 	private const int IdleIntervalMs = 100;
-	private const int ListeningIntervalMs = 33;
+	private const int ListeningIntervalMs = 20;
 	private const int RetryIntervalMs = 3000;
 	private const int BufferSize = 4096;
 
@@ -70,7 +70,7 @@ public sealed class VoiceListener : IVoice, IDisposable
 			_microphoneId = microphoneId;
 			_changed = changed;
 			Pipeline = new VoicePipeline(changed, command);
-			new Thread(Run) { IsBackground = true, Name = "Voice", Priority = ThreadPriority.BelowNormal }.Start();
+			new Thread(Run) { IsBackground = true, Name = "Voice" }.Start();
 		}
 
 		public VoicePipeline Pipeline { get; }
@@ -84,6 +84,7 @@ public sealed class VoiceListener : IVoice, IDisposable
 			float[] buffer = new float[BufferSize];
 			AudioCapture? capture = null;
 			int interval = 0;
+			Pipeline.Load();
 
 			while (!_stop.WaitOne(interval)) {
 				capture ??= Open();
@@ -96,10 +97,10 @@ public sealed class VoiceListener : IVoice, IDisposable
 					capture = null;
 					interval = RetryIntervalMs;
 				}
-				else interval = Pipeline.Awake ? ListeningIntervalMs : IdleIntervalMs;
+				else interval = Pipeline.Listening ? ListeningIntervalMs : IdleIntervalMs;
 
-				if (Pipeline.Failed) {
-					SetError("Voice files are missing");
+				if (Pipeline.Error is { } error) {
+					SetError(error);
 					break;
 				}
 			}

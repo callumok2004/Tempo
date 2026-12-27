@@ -7,7 +7,7 @@ internal static class WakeWord
 	private const string Name = "spotify";
 	private const int Longest = 12;
 
-	private static readonly string[] Lookalikes = ["specify", "specified", "notify", "notified", "modify", "modified", "testify", "certify", "fortify", "justify", "satisfy", "satisfied", "spotted", "spotless", "sporty", "spots", "party", "parties", "sparkly", "sparta", "sparked", "spooky"];
+	private static readonly string[] Lookalikes = ["shopify", "specify", "specified", "notify", "notified", "modify", "modified", "testify", "certify", "fortify", "justify", "satisfy", "satisfied", "spotted", "spotless", "sporty", "spots", "party", "parties", "sparkly", "sparta", "sparked", "spooky"];
 
 	public static bool Find(ReadOnlySpan<char> text, out int start, out int end) {
 		start = 0;
@@ -27,6 +27,11 @@ internal static class WakeWord
 		}
 
 		return found;
+	}
+
+	public static bool IsCall(ReadOnlySpan<char> before) {
+		Phrase phrase = Phrase.Read(before, stackalloc Range[Phrase.MaxWords], stackalloc Word[Phrase.MaxWords]);
+		return phrase.Only(Word.Filler | Word.Polite) || phrase.Length == 1 && phrase.Unknown == 1;
 	}
 
 	private static bool Matches(ReadOnlySpan<char> word) {

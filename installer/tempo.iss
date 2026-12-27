@@ -43,6 +43,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [InstallDelete]
 Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\Voice\*"
 Type: files; Name: "{app}\{#ExeBasename}.deps.json"
 Type: files; Name: "{app}\{#ExeBasename}.runtimeconfig.json"
 

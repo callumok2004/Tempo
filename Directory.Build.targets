@@ -8,13 +8,6 @@
 		</ItemGroup>
 	</Target>
 
-	<Target Name="DropSherpaWrapper" AfterTargets="ResolvePackageAssets">
-		<ItemGroup>
-			<NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Filename)' == 'sherpa-onnx-c-api'" />
-			<RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Filename)' == 'sherpa-onnx-c-api'" />
-		</ItemGroup>
-	</Target>
-
 	<Target Name="DropWebView2UiReferences" BeforeTargets="ResolveAssemblyReferences">
 		<ItemGroup>
 			<Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />

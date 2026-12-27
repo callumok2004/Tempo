@@ -13,52 +13,93 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 	private const int Millisecond = AudioCapture.SampleRate / 1000;
 	private const int Frame = 20 * Millisecond;
 	private const int Preroll = 500 * Millisecond;
-	private const int Tail = 800 * Millisecond;
 	private const int OpenFrames = 3;
-	private const int PauseGap = 350 * Millisecond;
-	private const int ForgetGap = 600 * Millisecond;
-	private const int RequestGap = 800 * Millisecond;
-	private const int GiveUpGap = 1500 * Millisecond;
-	private const int StallGap = 800 * Millisecond;
-	private const int WaitForCommand = 5000 * Millisecond;
-	private const int LongestCommand = 12000 * Millisecond;
-	private const int LongestSpeech = 20000 * Millisecond;
-	private const int UnloadAfter = 60000 * Millisecond;
-	private const int LongestAside = 6;
+	private const int CloseGap = 600 * Millisecond;
 	private const float QuietestSpeech = 0.0015f;
 	private const float SpeechOverNoise = 3f;
 	private const float FloorFall = 0.2f;
 	private const float FloorRise = 0.004f;
 
-	private static readonly float[] Silence = new float[Tail];
+	private const int LongestHistory = 600;
+	private const int KeptHistory = 400;
+	private const float SpottedScore = -1.6f;
+	private const int FirstCheck = 80 * Millisecond;
+	private const int CheckGap = 200 * Millisecond;
+	private const int CheckTime = 250 * Millisecond;
+	private const int AsideTime = 3000 * Millisecond;
+	private const int NameReach = 16;
+	private const int NameDelay = 4;
+	private const float FurthestName = 12f;
+
+	private const int ReadGap = 300 * Millisecond;
+	private const int SettleGap = 160 * Millisecond;
+	private const int NoiseGap = 300 * Millisecond;
+	private const int PauseGap = 240 * Millisecond;
+	private const int RequestGap = 600 * Millisecond;
+	private const int GiveUpGap = 1500 * Millisecond;
+	private const int WaitForCommand = 5000 * Millisecond;
+	private const int LongestCommand = 10000 * Millisecond;
+	private const float FurthestGuess = 12f;
 
 	private readonly float[] _preroll = new float[Preroll];
+	private readonly float[] _frames = new float[Conformer.LongestFrames * Filterbank.Bands];
+	private readonly Filterbank _bank = new();
+	private readonly Spotter _spotter = new();
+	private Recognizer? _recognizer;
 	private int _prerollAt;
 	private int _prerollLength;
+	private int _count;
 
-	private Recognizer? _recognizer;
 	private float _floor = QuietestSpeech;
 	private int _loudFrames;
 	private bool _open;
-	private bool _heardAnything;
+	private bool _spotted;
+	private bool _checking;
 	private long _clock;
 	private long _lastLoud;
-	private long _openedAt;
+	private long _spottedAt;
+	private long _checkAt;
 	private long _awakeAt;
-	private long _textAt;
+	private long _readAt;
+	private long _spokenAt;
+
+	private int _spottedFrame;
+	private int _nameFirst;
+	private int _nameLast;
+	private VoiceCommand _command;
+	private bool _addressed;
+	private bool _guessed;
 
 	public bool Awake { get; private set; }
+
+	public bool Listening => _open || Awake;
 
 	public string Heard { get; private set; } = string.Empty;
 
 	public float Level { get; private set; }
 
-	public bool Failed { get; private set; }
+	public string? Error { get; private set; }
 
-	public bool Loaded => _recognizer is not null;
+	private long Quiet => _clock - _lastLoud;
+
+	public void Load() {
+		try {
+			_recognizer = new Recognizer(Path.Combine(AppContext.BaseDirectory, "Voice"));
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+			Fail(exception);
+		}
+	}
+
+	private void Fail(Exception exception) {
+		Core.Log.Write($"Voice: {exception.Message}");
+		Error = "Voice files are missing";
+		Forget();
+		changed();
+	}
 
 	public void Feed(ReadOnlySpan<float> samples) {
-		while (samples.Length > 0) {
+		while (samples.Length > 0 && Error is null) {
 			ReadOnlySpan<float> frame = samples[..Math.Min(Frame, samples.Length)];
 			samples = samples[frame.Length..];
 			FeedFrame(frame);
@@ -79,12 +120,13 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 		else {
 			Remember(frame);
 
-			if (_loudFrames >= OpenFrames && !Open()) return;
+			if (_loudFrames >= OpenFrames) Open();
 		}
 
-		if (_open && _clock - _lastLoud >= PauseGap) Pause();
+		if (Awake) Follow();
+		else if (_checking && _clock >= _checkAt) Check();
 
-		Decide();
+		if (_open && Quiet >= CloseGap && !_checking) _open = false;
 	}
 
 	private static float Energy(ReadOnlySpan<float> frame) {
@@ -108,127 +150,168 @@ internal sealed class VoicePipeline(Action changed, Action<VoiceCommand> command
 		_prerollLength = Math.Min(_preroll.Length, _prerollLength + frame.Length);
 	}
 
-	private bool Open() {
-		if (_recognizer is null && (Failed || !Load())) return false;
+	private void Open() {
+		if (!Awake) {
+			_bank.Reset();
+			_spotter.Reset();
+			_spotted = false;
+			_count = 0;
+		}
 
 		_open = true;
-
-		if (!_heardAnything) _openedAt = _clock;
-
 		int start = (_prerollAt - _prerollLength + _preroll.Length) % _preroll.Length;
 		int first = Math.Min(_prerollLength, _preroll.Length - start);
 		Listen(_preroll.AsSpan(start, first));
-
-		if (first < _prerollLength) Listen(_preroll.AsSpan(0, _prerollLength - first));
-
+		Listen(_preroll.AsSpan(0, _prerollLength - first));
 		_prerollLength = 0;
-		return true;
-	}
-
-	private bool Load() {
-		try {
-			_recognizer = Recognizer.Load();
-		}
-		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or InvalidOperationException) {
-			Core.Log.Write($"Voice: {exception.Message}");
-		}
-
-		if (_recognizer is not null) return true;
-
-		Failed = true;
-		changed();
-		return false;
 	}
 
 	private void Listen(ReadOnlySpan<float> samples) {
-		_heardAnything = true;
+		while (samples.Length > 0) {
+			ReadOnlySpan<float> part = samples[..Math.Min(samples.Length, _bank.Free)];
+			samples = samples[part.Length..];
+			_bank.Accept(part);
 
-		if (_recognizer!.Accept(samples)) Understand();
+			while (_count < Conformer.LongestFrames && _bank.Read(_frames.AsSpan(_count * Filterbank.Bands, Filterbank.Bands))) {
+				_count++;
+
+				if (!Awake) Spot();
+			}
+		}
 	}
 
-	private void Pause() {
-		_open = false;
+	private void Spot() {
+		_spotter.Accept(_frames.AsSpan((_count - 1) * Filterbank.Bands, Filterbank.Bands));
+		bool spotted = _spotter.Score > SpottedScore;
 
-		if (_recognizer!.Accept(Silence)) Understand();
+		if (spotted && !_spotted && !_checking) {
+			_checking = true;
+			_spottedAt = _clock;
+			_spottedFrame = _count;
+			_checkAt = _clock + FirstCheck;
+		}
+
+		_spotted = spotted;
+
+		if (_count < LongestHistory) return;
+
+		_frames.AsSpan((_count - KeptHistory) * Filterbank.Bands, KeptHistory * Filterbank.Bands).CopyTo(_frames);
+		_spottedFrame -= _count - KeptHistory;
+		_count = KeptHistory;
 	}
 
-	private void Understand() {
-		_textAt = _clock;
-		ReadOnlySpan<char> text = _recognizer!.Text;
+	private void Check() {
+		if (!Read()) return;
 
-		if (!WakeWord.Find(text, out int start, out int end)) return;
+		bool named = FindName();
 
-		bool woke = !Awake;
-
-		if (woke && text[..start].Count(' ') > LongestAside && CommandParser.Read(text, start, end, out _).Action == VoiceAction.None) return;
-
-		if (woke) {
+		if (named && Understand()) {
 			Awake = true;
 			_awakeAt = _clock;
+			_checking = false;
+			changed();
 		}
-
-		ReadOnlySpan<char> heard = text[end..].Trim();
-
-		if (heard.IsEmpty && CommandParser.Read(text, start, end, out _).Action != VoiceAction.None) heard = text[..start].Trim();
-
-		if (!woke && heard.SequenceEqual(Heard)) return;
-
-		Heard = heard.ToString();
-		changed();
+		else if (named ? Quiet < PauseGap && _clock - _spottedAt < AsideTime : _clock - _spottedAt < CheckTime) _checkAt = _clock + CheckGap;
+		else {
+			_checking = false;
+			_recognizer!.Close();
+		}
 	}
 
-	private void Decide() {
-		long quiet = _clock - _lastLoud;
-
-		if (!Awake) {
-			if (_heardAnything && (!_open && quiet >= ForgetGap || _clock - _openedAt >= LongestSpeech)) Forget();
-			else if (_recognizer is not null && !_heardAnything && quiet >= UnloadAfter) Unload();
-
-			return;
+	private bool FindName() {
+		if (WakeWord.Find(_recognizer!.Text, out int start, out int end)) {
+			(_nameFirst, _nameLast) = (_recognizer.StepOf(start), _recognizer.StepOf(end - 1));
+			return true;
 		}
 
-		quiet = Math.Max(quiet, _clock - _textAt - StallGap);
+		int spotted = _spottedFrame / Conformer.FramesPerResult;
+		return !Awake && _recognizer.FindName(Math.Max(0, spotted - NameReach), Math.Min(_recognizer.Steps, spotted + NameDelay), out _nameFirst, out _nameLast) <= FurthestName;
+	}
 
-		if (_clock - _awakeAt >= LongestCommand) quiet = GiveUpGap;
+	private bool Read() {
+		try {
+			_recognizer!.Read(_frames.AsSpan(0, _count * Filterbank.Bands));
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException) {
+			Fail(exception);
+			return false;
+		}
 
-		if (quiet < PauseGap) return;
+		_readAt = _clock;
+		return true;
+	}
 
+	private void Follow() {
+		if (_readAt < _lastLoud + SettleGap && (Quiet >= SettleGap || _clock - _readAt >= ReadGap)) {
+			if (!Read()) return;
+
+			FindName();
+			Understand();
+			changed();
+		}
+
+		long quiet = _clock - _awakeAt >= LongestCommand || _count == Conformer.LongestFrames ? GiveUpGap : Math.Max(Quiet, _readAt - _spokenAt - NoiseGap);
+
+		if (_command.Action != VoiceAction.None) {
+			if (quiet >= GetGap()) Finish(_command);
+		}
+		else if (_addressed ? quiet >= GiveUpGap : _clock - _awakeAt >= WaitForCommand) Finish(new VoiceCommand(_addressed ? VoiceAction.None : VoiceAction.Cancel));
+	}
+
+	private int GetGap() => _command.Partial && _command.Action != VoiceAction.Resume ? GiveUpGap : _command.Partial || _guessed || _command.Text.Length > 0 ? RequestGap : PauseGap;
+
+	private bool Understand() {
 		ReadOnlySpan<char> text = _recognizer!.Text;
+		int start = FindWord(text, _nameFirst);
+		int end = FindWord(text, _nameLast + 1);
+		bool called = WakeWord.IsCall(text[..start]);
 
-		if (!WakeWord.Find(text, out int start, out int end)) {
-			Finish(new VoiceCommand(VoiceAction.Cancel));
-			return;
-		}
+		if (text.Length > 0) _spokenAt = _readAt - ((_count - ((_recognizer.StepOf(text.Length - 1) + 1) * Conformer.FramesPerResult)) * Filterbank.Hop);
 
-		VoiceCommand read = CommandParser.Read(text, start, end, out bool addressed);
+		_command = CommandParser.Read(text, start, end, out _addressed);
+		_guessed = _command.Action == VoiceAction.None && Quiet >= SettleGap && (_addressed ? Guess(_nameLast + 1, _recognizer.Steps) : !called && Guess(0, _nameFirst));
+		ReadOnlySpan<char> heard = text[end..].Trim();
 
-		if (read.Action == VoiceAction.None) {
-			if (addressed ? quiet >= GiveUpGap : _clock - _awakeAt >= WaitForCommand) Finish(new VoiceCommand(addressed ? VoiceAction.None : VoiceAction.Cancel));
+		if (heard.IsEmpty && _command.Action != VoiceAction.None) heard = text[..start].Trim();
 
-			return;
-		}
+		if (!heard.SequenceEqual(Heard)) Heard = heard.ToString();
 
-		if (quiet >= (read.Partial ? GiveUpGap : read.Text.Length > 0 ? RequestGap : PauseGap)) Finish(read);
+		return called || _command.Action != VoiceAction.None;
+	}
+
+	private int FindWord(ReadOnlySpan<char> text, int step) {
+		int at = 0;
+
+		while (at < text.Length && _recognizer!.StepOf(at) < step) at = text[at..].IndexOf(' ') is >= 0 and int space ? at + space + 1 : text.Length;
+
+		return at;
+	}
+
+	private bool Guess(int first, int last) {
+		if (first >= last) return false;
+
+		VoiceCommand guess = CommandParser.Parse(_recognizer!.Match(first, last, out float cost));
+
+		if (cost > FurthestGuess) return false;
+
+		_command = guess;
+		return true;
 	}
 
 	private void Finish(VoiceCommand result) {
-		Awake = false;
 		command(result);
 		Forget();
 		changed();
 	}
 
 	private void Forget() {
-		_recognizer?.Reset();
-		_heardAnything = false;
-		_openedAt = _clock;
+		_recognizer?.Close();
+		Awake = false;
 		_open = false;
+		_checking = false;
+		_prerollLength = 0;
+		_loudFrames = 0;
 	}
 
-	private void Unload() {
-		_recognizer?.Dispose();
-		_recognizer = null;
-	}
-
-	public void Dispose() => Unload();
+	public void Dispose() => _recognizer?.Close();
 }
