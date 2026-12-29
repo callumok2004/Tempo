@@ -18,6 +18,8 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 	private const long Unarmed = -2;
 	private const int RecoverDelayMs = 500;
 
+	private static readonly PixelRect FrameRequest = new(0, 0, 1, 1);
+
 	private AppWindow? _window;
 
 	private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _work = new();
@@ -33,16 +35,23 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 
 	private static UiHost? s_host;
 	private static nint s_hook;
+	private static uint s_heldKey;
 
 	[System.Runtime.InteropServices.UnmanagedCallersOnly]
 	private static unsafe nint KeyboardHook(int code, nint wParam, nint lParam) {
 		uint key = *(uint*)lParam;
 
-		if (code < 0 || key < 0xB0 || key > 0xB3 || s_host?._mediaKey is not { } handler) return Win32.CallNextHookEx(s_hook, code, wParam, lParam);
+		if (code < 0 || key < 0xAD || key > 0xB3 || s_host is not { _mediaKey: not null } host || (key < 0xB0 && !Settings.Current.VolumeKeys)) return Win32.CallNextHookEx(s_hook, code, wParam, lParam);
 
-		if (wParam == Win32.WmKeyDown || wParam == Win32.WmSysKeyDown) s_host.Post(() => handler(key));
+		if (wParam != Win32.WmKeyDown && wParam != Win32.WmSysKeyDown) s_heldKey = 0;
+		else if (key != s_heldKey || key is 0xAE or 0xAF) host.PressMediaKey(key);
 
 		return 1;
+	}
+
+	private void PressMediaKey(uint key) {
+		s_heldKey = key;
+		Post(() => _mediaKey?.Invoke(key));
 	}
 
 	private UiSystem? _ui;
@@ -136,7 +145,7 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			if (frameRequested) return;
 
 			frameRequested = true;
-			window.Invalidate(new PixelRect(0, 0, 1, 1));
+			window.Invalidate(FrameRequest);
 		}
 
 		Action<PixelRect>? notePaint = null;
@@ -201,7 +210,7 @@ public sealed class UiHost(IRenderSystem renders) : IUiHost
 			frameRequested = false;
 			PixelRect surface = PixelRect.FromSize(device.GetWidth(), device.GetHeight());
 
-			if (!pending.Bounds().Contains(windowsDamage)) pending.Add(windowsDamage);
+			if (pending.IsEmpty || (!FrameRequest.Contains(windowsDamage) && !pending.Bounds().Contains(windowsDamage))) pending.Add(windowsDamage);
 
 			frame.Clear();
 			frame.Add(pending);

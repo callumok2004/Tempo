@@ -15,6 +15,13 @@ public enum RepeatMode : byte
 	Track
 }
 
+public enum PlayerChange : byte
+{
+	Playback,
+	Position,
+	Volume,
+}
+
 public interface IPlayer
 {
 	void Play(string uri);
@@ -57,5 +64,5 @@ public interface IPlayer
 	bool GetShuffle();
 	RepeatMode GetRepeat();
 
-	void OnChanged(Action handler);
+	void OnChanged(Action<PlayerChange> handler);
 }

@@ -22,6 +22,10 @@ public sealed class Settings
 
 	public float ZoomFactor => MathF.Pow(ZoomStep, ZoomLevel);
 
+	public const string VolumeKeysKey = "playback.volumeKeys";
+
+	public bool VolumeKeys => GetBoolean(VolumeKeysKey) ?? true;
+
 	public string[] UiFontFamily { get; private set; } = ["Inter", "Segoe UI", "Tahoma"];
 
 	public float UiFontSize { get; private set; } = 13f;

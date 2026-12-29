@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Tempo.Common.Spotify;
 using Tempo.Common.Voice;
 using Tempo.Core;
@@ -16,7 +18,12 @@ public sealed class VoiceActions(Action<VoiceFeedback?> report)
 	private const float SameName = 0.72f;
 	private const float CertainName = 0.86f;
 
+	private const int FadeAbove = 10;
+	private const int FadeMs = 500;
+	private const int FadeStepMs = 16;
+
 	private float _unmuted = 0.5f;
+	private int _fade;
 
 	public Action? OpenQueue { get; init; }
 
@@ -49,14 +56,13 @@ public sealed class VoiceActions(Action<VoiceFeedback?> report)
 				Say("previous", "Previous song");
 				break;
 			case VoiceAction.Pause:
-				if (Playing) Player.TogglePause();
-
-				Say("pause", "Paused");
-				break;
 			case VoiceAction.Resume:
-				if (!Playing) Player.TogglePause();
+				bool pausing = Player.GetState() == PlaybackState.Playing;
+				Player.TogglePause();
 
-				Say("play", "Playing", Track?.Name ?? string.Empty);
+				if (pausing) Say("pause", "Paused");
+				else Say("play", "Playing", Track?.Name ?? string.Empty);
+
 				break;
 			case VoiceAction.Restart:
 				Player.Seek(TimeSpan.Zero);
@@ -80,11 +86,11 @@ public sealed class VoiceActions(Action<VoiceFeedback?> report)
 			case VoiceAction.Mute:
 				if (Player.GetVolume() > 0f) _unmuted = Player.GetVolume();
 
-				Player.SetVolume(0f);
+				Fade(0f);
 				Say("mute", "Muted");
 				break;
 			case VoiceAction.Unmute:
-				if (Player.GetVolume() <= 0f) Player.SetVolume(_unmuted);
+				if (Player.GetVolume() <= 0f) Fade(_unmuted);
 
 				Say("volume", "Unmuted");
 				break;
@@ -195,8 +201,38 @@ public sealed class VoiceActions(Action<VoiceFeedback?> report)
 
 	private void SetVolume(float volume) {
 		volume = Math.Clamp(volume, 0f, 1f);
-		Player.SetVolume(volume);
-		Say(volume > 0f ? "volume" : "mute", $"{MathF.Round(volume * 100f)}%");
+		Fade(volume);
+		Say(volume > 0f ? "volume" : "mute", $"{Percent(volume)}%");
+	}
+
+	private static int Percent(float volume) => (int)MathF.Round(volume * 100f);
+
+	private void Fade(float target) {
+		int fade = ++_fade;
+		float from = Player.GetVolume();
+
+		if (Math.Abs(Percent(target) - Percent(from)) <= FadeAbove) Player.SetVolume(target);
+		else _ = FadeAsync(fade, from, target);
+	}
+
+	private async Task FadeAsync(int fade, float from, float target) {
+		long started = Stopwatch.GetTimestamp();
+		int last = Percent(from);
+		float progress = 0f;
+
+		while (progress < 1f) {
+			await Task.Delay(FadeStepMs);
+
+			if (fade != _fade || Percent(Player.GetVolume()) != last) return;
+
+			progress = MathF.Min(1f, (float)Stopwatch.GetElapsedTime(started).TotalMilliseconds / FadeMs);
+			float volume = float.Lerp(from, target, progress * progress * (3f - (2f * progress)));
+
+			if (Percent(volume) == last) continue;
+
+			last = Percent(volume);
+			Player.SetVolume(volume);
+		}
 	}
 
 	private void Save(bool save) {

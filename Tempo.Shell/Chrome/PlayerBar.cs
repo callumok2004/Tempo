@@ -17,6 +17,8 @@ public sealed class PlayerBar : Panel
 	private const float SideIcon = 18f;
 	private const float VolumeStep = 0.05f;
 	private const int TickMs = 250;
+	private const int KeyVolumeStep = 1;
+	private const float ElapsedWidth = 64f;
 
 	private readonly GlyphButton _save;
 	private readonly GlyphButton _shuffle = new("shuffle", 18f, () => Player.SetShuffle(!Player.GetShuffle())) { Tip = "Enable shuffle" };
@@ -103,7 +105,9 @@ public sealed class PlayerBar : Panel
 		});
 	}
 
-	private void ToggleMute() {
+	public static void StepVolume(int direction) => Player.SetVolume((MathF.Round(Player.GetVolume() * 100f) + (direction * KeyVolumeStep)) / 100f);
+
+	public void ToggleMute() {
 		float current = Player.GetVolume();
 
 		if (current > 0f) {
@@ -125,7 +129,41 @@ public sealed class PlayerBar : Panel
 			_ticking = false;
 		}
 
-		Repaint();
+		int second = (int)ShownPosition.TotalSeconds;
+		int fill = (int)MathF.Round(_progress.DisplayValue * ProgressWidth);
+
+		if (second != _shownSecond) RepaintElapsed(second);
+
+		if (fill != _shownFill) RepaintFill(fill);
+	}
+
+	private int _shownSecond = -1;
+	private int _shownFill = -1;
+
+	private TimeSpan ShownPosition => _progress.Dragging && Player.GetTrack() is { } track ? track.Duration * _progress.DisplayValue : Player.GetPosition();
+
+	private void RepaintElapsed(int second) {
+		float scale = Scale;
+		_shownSecond = second;
+		Repaint(ProgressLeft - ((12f + ElapsedWidth) * scale), ProgressCentreY - (8f * scale), ElapsedWidth * scale, 16f * scale);
+	}
+
+	private void RepaintFill(int fill) {
+		_shownFill = fill;
+		_progress.Repaint();
+	}
+
+	public void PositionChanged() {
+		RepaintElapsed(-1);
+		RepaintFill(-1);
+	}
+
+	public void VolumeChanged() {
+		float scale = Scale;
+		float right = _volumeBar.X + _volumeBar.Wide;
+		_volume.Repaint();
+		_volumeBar.Repaint();
+		Repaint(right, (Tall / 2f) - (10f * scale), _mini.X - right, 20f * scale);
 	}
 
 	private void SyncTicking() {
@@ -192,7 +230,10 @@ public sealed class PlayerBar : Panel
 		float small = 24f * scale;
 		float textX = (Lucid.PlayerPadding + CoverSize + 12f) * scale;
 		float limit = _shuffle.X - (32f * scale) - (2f * small) - (10f * scale);
+		float previous = _textWidth;
 		_textWidth = MathF.Max(0f, MathF.Min(MeasureText(), limit - textX));
+
+		if (_textWidth != previous) Repaint(textX, 0f, MathF.Max(_textWidth, previous), Tall);
 
 		_save.SetBounds(textX + _textWidth + (8f * scale), (Tall - small) / 2f, small, small);
 	}
@@ -313,7 +354,7 @@ public sealed class PlayerBar : Panel
 		painter.PopClip();
 
 		TimeSpan duration = track?.Duration ?? TimeSpan.Zero;
-		TimeSpan position = _progress.Dragging ? duration * _progress.DisplayValue : Player.GetPosition();
+		TimeSpan position = ShownPosition;
 
 		_progress.Enabled = track is not null;
 

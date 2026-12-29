@@ -22,7 +22,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 
 	private static string KeyPath => Path.Combine(UserData.Directory, "soloist.key");
 
-	private readonly List<Action> _handlers = [];
+	private readonly List<Action<PlayerChange>> _handlers = [];
 	private readonly Lock _gate = new();
 	private readonly SemaphoreSlim _sendLock = new(1, 1);
 	private readonly CancellationTokenSource _lifetime = new();
@@ -32,7 +32,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	public SoloistPlayer(IContent content, IConnect connect) {
 		_content = content;
 		_connect = connect;
-		_connect.OnQueueChanged(Notify);
+		_connect.OnQueueChanged(() => Notify());
 		_connect.OnPlaybackSettingsChanged(RefreshAudioSettings);
 	}
 
@@ -49,8 +49,11 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	private bool _active;
 	private bool _shuffle;
 	private string? _quality;
+	private const long VolumeEchoMs = 250;
+
 	private float _volume = LoadVolume();
 	private float _savedVolume = -1f;
+	private long _volumeSetAt;
 
 	private static string VolumePath => Path.Combine(UserData.Directory, "volume.txt");
 
@@ -100,7 +103,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		return TimeSpan.FromMilliseconds(Math.Clamp(position, 0d, _track.Duration.TotalMilliseconds));
 	}
 
-	public void OnChanged(Action handler) {
+	public void OnChanged(Action<PlayerChange> handler) {
 		lock (_gate) _handlers.Add(handler);
 
 		EnsureStarted();
@@ -273,8 +276,9 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	public void SetVolume(float volume) {
 		_volume = Math.Clamp(volume, 0f, 1f);
 		int percent = (int)MathF.Round(_volume * 100f);
+		_volumeSetAt = Environment.TickCount64;
 		_ = SendAsync("set_volume", writer => writer.WriteNumber("volume", percent));
-		Notify();
+		Notify(PlayerChange.Volume);
 	}
 
 	public bool HasKey() => File.Exists(KeyPath);
@@ -598,6 +602,8 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 	}
 
 	private void Handle(JsonElement root) {
+		PlayerChange change = PlayerChange.Playback;
+
 		switch (root.GetProperty("type").GetString()) {
 			case "auth_state":
 				_loggedIn = root.GetProperty("logged_in").GetBoolean();
@@ -635,9 +641,12 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				break;
 			case "position_sync":
 				ApplyPosition(root.GetProperty("position"));
+				change = PlayerChange.Position;
 				break;
 			case "volume_changed":
-				ApplyVolume(root);
+				if (!ApplyVolume(root)) return;
+
+				change = PlayerChange.Volume;
 				break;
 			case "device_changed":
 				_active = root.GetProperty("is_active").GetBoolean();
@@ -671,7 +680,7 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 				return;
 		}
 
-		Notify();
+		Notify(change);
 	}
 
 	private async Task ResumeAsync() {
@@ -711,16 +720,19 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		_anchorSpeed = position.GetProperty("speed").GetDouble();
 	}
 
-	private void ApplyVolume(JsonElement root) {
-		if (!root.TryGetProperty("volume", out JsonElement volume) || volume.ValueKind != JsonValueKind.Number) return;
+	private bool ApplyVolume(JsonElement root) {
+		if (!root.TryGetProperty("volume", out JsonElement volume) || volume.ValueKind != JsonValueKind.Number) return false;
 
 		float value = volume.GetSingle() / 100f;
 
-		if (value == _volume && value == _savedVolume) return;
+		if (value == _volume && value == _savedVolume) return false;
+
+		if (Environment.TickCount64 - _volumeSetAt < VolumeEchoMs && MathF.Round(value * 100f) != MathF.Round(_volume * 100f)) return false;
 
 		_volume = value;
 		_savedVolume = value;
 		SaveVolume(value);
+		return true;
 	}
 
 	private void ApplyQuality(JsonElement root) {
@@ -1005,12 +1017,12 @@ public sealed class SoloistPlayer : IPlayer, IDisposable
 		Notify();
 	}
 
-	private void Notify() {
-		Action[] handlers;
+	private void Notify(PlayerChange change = PlayerChange.Playback) {
+		Action<PlayerChange>[] handlers;
 
 		lock (_gate) handlers = [.. _handlers];
 
-		foreach (Action handler in handlers) handler();
+		foreach (Action<PlayerChange> handler in handlers) handler(change);
 	}
 
 	public void Dispose() {

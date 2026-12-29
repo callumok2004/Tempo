@@ -122,6 +122,9 @@ public sealed class ShellRoot : Panel, IWindowChrome
 		_explorer = new ProcessExplorer(_processes);
 		Host.OnMediaKey(key => {
 			switch (key) {
+				case 0xAD: _player!.ToggleMute(); break;
+				case 0xAE: PlayerBar.StepVolume(-1); break;
+				case 0xAF: PlayerBar.StepVolume(1); break;
 				case 0xB0: Player.Next(); break;
 				case 0xB1: Player.Previous(); break;
 				case 0xB2: Player.Stop(); break;
@@ -348,6 +351,10 @@ public sealed class ShellRoot : Panel, IWindowChrome
 
 		if (_settings.Visible) _settings.Refresh();
 	}
+
+	public void PositionChanged() => _player.PositionChanged();
+
+	public void VolumeChanged() => _player.VolumeChanged();
 
 	public void VoiceChanged() {
 		_voice.Refresh(Voice.GetState(), Voice.GetHeard());

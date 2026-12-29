@@ -35,6 +35,7 @@ public sealed class SettingsPage : ScrollPage
 	private const string Normalize = "Normalize volume - Set the same volume level for all songs";
 	private const string VolumeLevel = "Volume level - Adjust the volume for your environment. Loud may diminish audio quality. No effect on audio quality in Normal or Quiet.";
 	private const string Mono = "Mono audio - Makes the left and right speakers play the same audio";
+	private const string VolumeKeys = "Keyboard volume keys control Tempo instead of Windows";
 	private const string EqualizerTitle = "Equalizer";
 	private const string VoiceCommands = "Voice commands";
 	private const string VoiceMicrophone = "Microphone";
@@ -71,6 +72,7 @@ public sealed class SettingsPage : ScrollPage
 	private readonly Switch _normalize = new();
 	private readonly SelectBox _level = new("Quiet", "Normal", "Loud") { FontSize = 14f };
 	private readonly Switch _mono = new();
+	private readonly Switch _volumeKeys = new();
 
 	private readonly Switch _equalizer = new();
 	private readonly SelectBox _preset = new() { FontSize = 14f, Placeholder = "Manual" };
@@ -131,6 +133,10 @@ public sealed class SettingsPage : ScrollPage
 		_normalize.Changed = static on => Apply(Current with { Normalize = on });
 		_level.Changed = static level => Apply(Current with { Loudness = (LoudnessLevel)level });
 		_mono.Changed = static on => Apply(Current with { Mono = on });
+		_volumeKeys.Changed = on => {
+			Settings.Current.SetValue(Settings.VolumeKeysKey, on ? null : false);
+			Refresh();
+		};
 
 		_equalizer.Changed = static on => Apply(Current with { Equalizer = on });
 		_preset.Changed = index => Apply(Current with { Equalizer = true, Gains = _presets[index].Gains });
@@ -157,7 +163,7 @@ public sealed class SettingsPage : ScrollPage
 		_haWebhook.Submitted = _haWebhook.FocusLost = () => Store("homeAssistant.volumeWebhook", _haWebhook);
 		_clearCache = new PillButton("Clear cache", ClearCache) { Outline = true };
 
-		foreach (Panel child in (ReadOnlySpan<Panel>)[_search, _filter, _clearSearch, _login, _getKey, _key, _quality, _autoAdjust, _autoAdjustInfo, _zoom, _crossfade, _crossfadeSeconds, _gapless, _automix, _normalize, _level, _mono, _equalizer, _bands, _preset, _savePreset, _deletePreset, _resetEqualizer, _voice, _microphone, _haEnabled, _haUrl, _haWebhook, _clearCache]) AddChild(child);
+		foreach (Panel child in (ReadOnlySpan<Panel>)[_search, _filter, _clearSearch, _login, _getKey, _key, _quality, _autoAdjust, _autoAdjustInfo, _zoom, _crossfade, _crossfadeSeconds, _gapless, _automix, _normalize, _level, _mono, _volumeKeys, _equalizer, _bands, _preset, _savePreset, _deletePreset, _resetEqualizer, _voice, _microphone, _haEnabled, _haUrl, _haWebhook, _clearCache]) AddChild(child);
 	}
 
 	protected override float WheelStep => 60f;
@@ -325,7 +331,7 @@ public sealed class SettingsPage : ScrollPage
 	}
 
 	private float Playback(AudioSettings audio, float y) {
-		if (!Section("Playback", ref y, Crossfade, Gapless, Automix, Normalize, VolumeLevel, Mono, EqualizerTitle)) return y;
+		if (!Section("Playback", ref y, Crossfade, Gapless, Automix, Normalize, VolumeLevel, Mono, VolumeKeys, EqualizerTitle)) return y;
 
 		if (Shows(Crossfade)) {
 			if (audio.Crossfade) CrossfadeLength(audio, y);
@@ -349,6 +355,8 @@ public sealed class SettingsPage : ScrollPage
 		}
 
 		if (Shows(Mono)) y = Toggle(Mono, _mono, audio.Mono, y);
+
+		if (Shows(VolumeKeys)) y = Toggle(VolumeKeys, _volumeKeys, Settings.Current.VolumeKeys, y);
 
 		if (!Shows(EqualizerTitle)) return y;
 
